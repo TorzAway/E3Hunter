@@ -1,6 +1,12 @@
 |****************************************************************************************************************
 e3Hunter.mac - by Kroaking
-Last Updated: August 2nd, 2026 - 02:01:00 PM
+Last Updated: August 12th, 2026 - 10:45:00 AM
+
+v1.5.6
+- PBAEO integration for ButtonMaster.
+
+v1.5.5
+- Fix for self targeting issue when n ot casting buffs.
 
 v1.5.4
 - DisplayLootReport and IncrementLootTally subs added
@@ -54,8 +60,8 @@ Sub Main
 	/declare runcounter 		int 		outer	0
 	/declare notkillable		int 		outer	0
 	/declare Announce			bool		outer	FALSE
-	/declare version			string		outer	1.5.4
-	/declare LastUpdated		string		outer	"Last Updated: August 2nd, 2026 - 02:01:00 PM"
+	/declare version			string		outer	1.5.6
+	/declare LastUpdated		string		outer	"Last Updated: August 12th, 2026 - 10:45:00 AM"
 
 	/message ==================================================================
  	/call Declares
@@ -84,14 +90,14 @@ Sub Main
 		/message ==================================================================
 		/message \at***\at \ayHuntMethod specific settings\ao: \at***\at\ar.
 		/message \ag- RV_CampRadius \ayis set to \at[\ag${RV_CampRadius}\at]\ax
-		/message \ag- RV_FailMax \ayis set to \at[\ag${RV_FailMax}\at]\ax
-		/message \ag- RV_GetMobAtFullHealth \ayis set to \at[\ag${RV_GetMobAtFullHealth}\at]\ax
-		/message \ag- RV_MaxZRange \ayis set to \at[\ag${RV_MaxZRange}\at]\ax
-		/message \ag- RV_MinZRange \ayis set to \at[\ag${RV_MinZRange}\at]\ax
 		/message \ag- RV_Range \ayis set to \at[\ag${RV_Range}\at]\ax
-		/message \ag- RV_SpawnRecheckTimer \ayis set to \at[\ag${RV_SpawnRecheckTimer}\at]\ax
 		/message \ag- RV_StepValue \ayis set to \at[\ag${RV_StepValue}\at]\ax
+		/message \ag- RV_GetMobAtFullHealth \ayis set to \at[\ag${RV_GetMobAtFullHealth}\at]\ax
 		/message \ag- RV_ZRadius \ayis set to \at[\ag${RV_ZRadius}\at]\ax	
+		/message \ag- RV_MaxZRange \ayis set to \at[\ag${RV_MaxZRange}\at]\ax
+		/message \ag- RV_MinZRange \ayis set to \at[\ag${RV_MinZRange}\at]\ax		
+		/message \ag- RV_FailMax \ayis set to \at[\ag${RV_FailMax}\at]\ax
+		/message \ag- RV_SpawnRecheckTimer \ayis set to \at[\ag${RV_SpawnRecheckTimer}\at]\ax
 	}
 	|---------------------------------------------------------------------------
 	
@@ -101,9 +107,13 @@ Sub Main
 		/message ==================================================================
 		/message \at***\at \ayHuntMethod specific settings\ao: \at***\at\ar.
 		/message \ag- RV_CampRadius \ayis set to \at[\ag${RV_CampRadius}\at]\ax	
+		|----------
+		/declare PullWithRange 		int 	outer 10
+		/call DeterminePullRange
+		|----------
 	}
-	|---------------------------------------------------------------------------	
 	/message ==================================================================
+	|---------------------------------------------------------------------------	
 	/delay 3s
 	
 	|----------------
@@ -116,7 +126,7 @@ Sub Main
 	|----------------
 
 	|---------------------------------------------------------------------------
-	/if (${ReportLoot}) {
+	/if (${LootMethod.Equal[DCHUNTER]} && ${ReportLoot}) {
 		/message \at***\at \agReportLoot: \ayis currently set to \at[\ar${ReportLoot}\at] \at***\at\ar	
 		/call DisplayLootReport
 	}
@@ -311,15 +321,14 @@ Sub Declares
 	/call CheckINI ${IniFileName} Camp RV_CampRadius int 2500
 	/call CheckINI ${IniFileName} Camp RV_GetMobAtFullHealth int 1
 	/call CheckINI ${IniFileName} Camp RV_Range int 250
+	/call CheckINI ${IniFileName} Camp RV_StepValue int 25
 	/call CheckINI ${IniFileName} Camp RV_ZRadius int 500
 	/call CheckINI ${IniFileName} Camp RV_MinZRange int -50
 	/call CheckINI ${IniFileName} Camp RV_MaxZRange int 50
 	/call CheckINI ${IniFileName} Camp RV_FailMax int 3
-	/call CheckINI ${IniFileName} Camp RV_StepValue int 25
 	/call CheckINI ${IniFileName} Camp RV_SpawnRecheckTimer int 60
-	|------------------------------------------------------------
-	/call CheckINI ${IniFileName} Pull PullAbility string ReplaceMeWithYourSkill
-	/call CheckINI ${IniFileName} Pull PullAbilityRange int 30
+	|------------------------------------------------------------	
+	/call CheckINI ${IniFileName} Pull PullWith string "Throw Stone"
 	/call CheckINI ${IniFileName} Pull PullRequiresLineOfSight bool TRUE
 	/call CheckINI ${IniFileName} Pull UseCastSpells bool FALSE
 	|------------------------------------------------------------
@@ -717,6 +726,7 @@ Sub CheckPBAELogic
 	|-- TURN ON PBAE
 	/if (!${PBAE_State} && ${Target.ID} && (${Target.Distance}<=25) && (${SpawnCount[npc radius 25]}>=${PBAOE_MobCount}) && ${Bool[${Spawn[npc radius 25].Aggressive}]}) {
 		/varset PBAE_State TRUE
+		/e3varset PBAOE true
 		/message \aoPBAE is currently \am[\agDISABLED\am]\ao: ~ \am[\arENABLING\am]\ao ~ \am[\atPBAE\am]\ao now.\ax
 		/popcustom 13 2 -> PBAE ON <
 		/pbaeon
@@ -724,6 +734,7 @@ Sub CheckPBAELogic
 	|-- TURN OFF PBAE
 	/if (${PBAE_State} && ${Target.ID} && (${Target.Distance}<=25) && (${SpawnCount[npc radius 25]}<${PBAOE_MobCount}) && ${Bool[${Spawn[npc radius 25].Aggressive}]}) {			
 		/varset PBAE_State FALSE
+		/e3varset PBAOE false
 		/message \aoPBAE is currently \am[\arENABLED\am]\ao: ~ \am[\agDISABLING\am]\ao ~ \am[\atPBAE\am]\ao now.\ax
 		/popcustom 2 2 -> PBAE OFF <-
 		/pbaeoff
@@ -858,13 +869,13 @@ Sub DoSinglePull_Any(string Enemy)
 	|------------------------------------------------------
 	|--- USED IF WE ENABLE PULLING WITH SHT ---
 	|------------------------------------------------------
-	|--/if (${Spawn[${myTargetID}].Distance} > ${If[${PullAbilityRange},${PullAbilityRange},1]} && !${Target.Type.Equal[corpse]} && !${Me.XTarget} && ${PullRequiresLineOfSight} && !${Spawn[${myTargetID}].LineOfSight}) {
+	|--/if (${Spawn[${myTargetID}].Distance} > ${If[${PullWithRange},${PullWithRange},1]} && !${Target.Type.Equal[corpse]} && !${Me.XTarget} && ${PullRequiresLineOfSight} && !${Spawn[${myTargetID}].LineOfSight}) {
+	/if ((${Spawn[${myTargetID}].Distance} > 30) && !${Target.Type.Equal[corpse]} && !${Me.XTarget} && ${PullRequiresLineOfSight} && !${Spawn[${myTargetID}].LineOfSight}) {
 	|------------------------------------------------------
 	|--- USED IF WE ENABLE PULLING WITH SHT ---
 	|------------------------------------------------------	
 	
-	|-----------------------
-	/if ((${Spawn[${myTargetID}].Distance} > 30) && !${Target.Type.Equal[corpse]} && !${Me.XTarget}) {
+	|-----------------------	
 		/if (!${Spawn[${myTargetID}].ID}) {
 			/squelch /target clear
 			/if (${Debugging}) /echo \ar My target ID was null, so I'm returning out of the sub.
@@ -872,7 +883,16 @@ Sub DoSinglePull_Any(string Enemy)
 		}
 		/varset BackUpTimer 0
 		/message \agNavigating to: \ay[\ap${Spawn[${myTargetID}].CleanName}\ay] \agID: \ay[\ap${myTargetID}\ay] \agDistance: \ay[\ap${Spawn[${myTargetID}].Distance}\ay]
-		/if (${Debugging}) /echo \ayNavigating to ${Spawn[${myTargetID}].Name} ID: ${myTargetID} Distance: ${Spawn[${myTargetID}].Distance} > ${If[${PullAbilityRange},${PullAbilityRange},30]} - Line of Sight: ${Spawn[${myTargetID}].LineOfSight}
+			
+		|------------------------------------------------------
+		|--- USED IF WE ENABLE PULLING WITH SHT ---
+		|------------------------------------------------------
+		/if (${Debugging}) /echo \ayNavigating to ${Spawn[${myTargetID}].Name} ID: ${myTargetID} Distance: ${Spawn[${myTargetID}].Distance} > 30 - Line of Sight: ${Spawn[${myTargetID}].LineOfSight}
+		|--/if (${Debugging}) /echo \ayNavigating to ${Spawn[${myTargetID}].Name} ID: ${myTargetID} Distance: ${Spawn[${myTargetID}].Distance} > ${If[${PullWithRange},${PullWithRange},30]} - Line of Sight: ${Spawn[${myTargetID}].LineOfSight}
+		|------------------------------------------------------
+		|--- USED IF WE ENABLE PULLING WITH SHT ---
+		|------------------------------------------------------	
+		
 		|-----
 		/varset SinglePull_Loc ${Spawn[${myTargetID}].Y} ${Spawn[${myTargetID}].X} ${Spawn[${myTargetID}].Z}
 		|-----
@@ -895,14 +915,14 @@ Sub DoSinglePull_Any(string Enemy)
 	} else /if (${Me.XTarget}) {
 		/if (${Navigation.Active}) /nav stop	
 		/call DoClearTargets
-	} else /if (!${Target.ID} || ((${Target.ID} != ${myTargetID}) && (${Target.ID} != ${Me.ID}) && (${myTargetID} != 0) && !${Me.XTarget})     ) {
+	} else /if (!${Target.ID} || ((${Target.ID} != ${myTargetID}) && (${Target.ID} != ${Me.ID}) && (${myTargetID} != 0) && !${Me.XTarget})) {
 		/target id ${myTargetID}
 		/if (${Navigation.Active}) /nav stop
 	}
 	|-----------------------
 	/delay 5
 	|----------------------------------------------------------------------------------------------------
-	/docommand ${If[${PullAbilityRange}>30,/stop,/stick moveback uw 10]}
+	/docommand ${If[${PullWithRange}>30,/stop,/stick moveback uw 10]}
 	/if (${Spawn[${myTargetID}].Distance}<=30 && !${Spawn[${myTargetID}].Aggressive}) /multi ; /squelch /attack on ; /face
 	|----------------------------------------------------------------------------------------------------
 	|-----------------------------------------------
@@ -1302,16 +1322,18 @@ Sub DoSinglePull_Name(string Enemy)
   /for RV_CurrentRadius 10 to ${RV_MaxRadius} step ${RV_StepValue}
     /for RV_TargetSub 1 to ${RV_MobArray.Size}
     :BadTarget
-      /if (${Target.ID}==${Me.ID}) {
-        /if (!${BadMeTarget}) /message You have yourself on target, pausing macro until /tar clear
+      /if (${Target.ID}==${Me.ID} && !${Me.Casting.ID}) {
+        /if (!${BadMeTarget}) /message You have yourself on target, ands are NOT casting, issueing a /tar clear.
         /varset BadMeTarget 1
         /delay 1s
-        /goto :BadTarget
+        /target clear
+		/goto :BadTarget
       }
-      /if (${Target.Type.Equal[PC]}) {
-        /if (!${BadPCTarget}) /message You have a PC on target, pausing macro until /tar clear
+      /if (${Target.Type.Equal[PC]} && !${Me.Casting.ID}) {
+        /if (!${BadPCTarget}) /message You have a PC on target, ands are NOT casting, issueing a /tar clear.
         /varset BadPCTarget 1
         /delay 1s
+		/target clear
         /goto :BadTarget
       }
       /varset BadMeTarget 0
@@ -1376,7 +1398,7 @@ Sub DoSinglePull_Name(string Enemy)
         }
 		
         /if (${Target.ID}==${Me.ID}) {
-          /message \ar You have yourelf targeted...\ax
+          /message \ar You have yourself targeted...\ax
           /varset RV_InvalidTargetID ${Target.ID}
           /call ResetSub
           /squelch /target clear
@@ -2363,7 +2385,7 @@ Sub Zoning
 	|-------------------------
   
 	|-------------------------
-	/if (${ReportLoot}) /call DisplayLootReport
+	/if (${LootMethod.Equal[DCHUNTER]} && ${ReportLoot}) /call DisplayLootReport
 	|-------------------------
 	
 	/if (${Debugging}) /echo Sub CheckForCorpses Exit
@@ -2643,6 +2665,77 @@ Sub Zoning
 | --------------------------------------------------------------------------------------------
 
 | --------------------------------------------------------------------------------------------
+  Sub DeterminePullRange
+	/if (${Debugging}) /echo Sub DeterminePullRange Entry
+
+	/declare DPR_Type		string	local	NONE
+
+	|-----------------------------------------------------------
+	| 1) Alternate Ability
+	|-----------------------------------------------------------
+	/if (${Me.AltAbility[${PullWith}].ID}) {
+		/varset DPR_Type Alt-Ability
+		/if (${Me.AltAbility[${PullWith}].Spell.ID}) {
+			/varset PullWithRange ${Me.AltAbility[${PullWith}].Spell.Range}
+		} else {
+			/varset PullWithRange ${PullWithRange}
+		}
+	}
+
+	|-----------------------------------------------------------
+	| 2) Spell (must be scribed in the spellbook)
+	|-----------------------------------------------------------
+	/if (${DPR_Type.Equal[NONE]} && ${Me.Book[${PullWith}]}) {
+		/varset DPR_Type Spell
+		/varset PullWithRange ${Spell[${PullWith}].Range}
+	}
+
+	|-----------------------------------------------------------
+	| 3) Item (must be in inventory, range comes from its clicky effect)
+	|-----------------------------------------------------------
+	/if (${DPR_Type.Equal[NONE]} && ${FindItem[${PullWith}].ID}) {
+		/varset DPR_Type Item
+		/if (${FindItem[${PullWith}].Clicky.Spell.ID}) {
+			/varset PullWithRange ${FindItem[${PullWith}].Clicky.Spell.Range}
+		} else {
+			/varset PullWithRange ${PullWithRange}
+		}
+	}
+
+	|-----------------------------------------------------------
+	| 4) Combat Ability / Discipline (no inherent range -- use configured fallback)
+	|-----------------------------------------------------------
+	/if (${DPR_Type.Equal[NONE]} && ${Me.CombatAbility[${PullWith}]}) {
+		/varset DPR_Type Combat-Ability
+		/varset PullWithRange ${Spell[${PullWith}].MyRange}
+	}
+
+	|-----------------------------------------------------------
+	| 5) Skill (no inherent range -- use configured fallback)
+	|-----------------------------------------------------------
+	/if (${DPR_Type.Equal[NONE]} && ${Skill[${PullWith}].ID}) {
+		/varset DPR_Type Skill
+		/varset PullWithRange ${Spell[${PullWith}].Range}
+	}
+
+	|-----------------------------------------------------------
+	| Not Found -- fall back to the configured PullWithRange and warn
+	|-----------------------------------------------------------
+	/message ==================================================================
+	/if (${DPR_Type.Equal[NONE]}) {
+		/message \arDeterminePullRange: "\am${PullWith}\ar" was not recognized as a Spell, Alternate Ability, Item, Combat Ability, or Skill.\ax
+		/message \arCheck the PullWith setting in \am${IniFileName}\ar. Falling back to PullWithRange (\at${PullWithRange}\ar).\ax
+		/varset PullWithRange ${PullWithRange}
+	} else {
+		/message \atPullWith \am("\ag${PullWith}"\am)\ay identified as a \am(\ag${DPR_Type}\am)\ay -- \atPullWithRange\ay set to \am(\ag${PullWithRange}\am)\ay.\ax
+	}
+	/message ==================================================================
+
+	/if (${Debugging}) /echo Sub DeterminePullRange Exit
+  /return
+| --------------------------------------------------------------------------------------------
+
+| --------------------------------------------------------------------------------------------
 | SUB: GroupGankNoDrop
 | --------------------------------------------------------------------------------------------
   Sub GroupGankNoDrop(int GankMob_ID, int GankMob_Item, string SenderName)
@@ -2800,10 +2893,10 @@ Sub Zoning
 | SUB: ResetSub
 | --------------------------------------------------------------------------------------------
   Sub ResetSub
-  /keypress esc
-  /keypress esc
-  /keypress esc
-  /keypress esc
+  |--/keypress esc
+  |--/keypress esc
+  |--/keypress esc
+  |--/keypress esc
 
   /varset RV_HasTarget 0
   /varset RV_TargetDead 0
