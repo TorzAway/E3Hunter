@@ -1,6 +1,111 @@
 |****************************************************************************************************************
 e3Hunter.mac - by Kroaking
-Last Updated: August 12th, 2026 - 10:45:00 AM
+Last Updated: August 15th, 2026 - 10:25:00 AM
+
+v1.6.1
+- LOOT FIX (round 4) - "combat is over, nothing left to kill, corpse still on
+  target". A corpse left on ${Target} (and/or sitting in the xtarget window)
+  kept the macro from ever reaching / completing the loot pass.
+    * New Sub ClearCorpseTarget: the single, verified way to drop a corpse off
+      target. It only fires when there is no REAL hater left (${XTHaters}) so
+      it can never drop a live mob mid-fight, it retries the /target clear
+      until the client actually honours it, and it zeroes ${myTargetID} /
+      ${RV_MyTargetID} if either of them pointed at that corpse. All the
+      scattered one-line "/if (${Target.Type.Equal[corpse]}) /target clear"
+      snippets now route through it.
+    * It is now called at EVERY end-of-combat boundary, immediately before the
+      loot gate: main loop (both the normal and the friendly cool-off branch),
+      DoSinglePull_Any (:findMob and the post-fight pass), Sub Combat,
+      DoSinglePull_Name, Sub GetTarget, Sub CombatSub, Sub TargetShortest's
+      "no more mobs to pull" branch, LocPullStepMove, NavToLoc2, NavToMobID
+      and WaitForSpawns.
+    * Sub DoClearTargets could spin forever when the only thing left in the
+      xtarget window was a CORPSE: its entry gate and its :gotoloopkeepfighting
+      loop-back both tested the RAW ${Me.XTarget} count, which includes corpse
+      slots. With nothing alive to fight it never returned, so the loot pass
+      below it never ran. Both gates now use ${XTHaters} (corpse- and
+      friendly-filtered) and it clears a corpse target on the way out.
+    * Sub WaitForSpawns had the same raw-${Me.XTarget} problem: a corpse in the
+      window made it skip the respawn wait entirely.
+    * Sub CheckForCorpses now unconditionally drops a corpse target on entry
+      before it probes, instead of only clearing when the hater/hostile test
+      happened to line up.
+
+v1.6.0
+- LOOT FIX (round 3) - the real starvation bug. DoBackoff arms a cool-off
+  timer, and the main loop's cool-off branch ended in /continue. Every time a
+  friendly got re-targeted the full backoff ran again and RE-ARMED that timer,
+  so the loop just bounced through the cool-off branch over and over and never
+  reached the loot block below it. Corpses piled up for exactly as long as the
+  friendly kept re-triggering backoff.
+    * The cool-off branch now ALWAYS runs the loot pass when a corpse is on
+      the ground (CheckForCorpses deals with live aggro internally) instead of
+      gating it and skipping.
+    * SafeguardTarget now runs the FULL backoff only the first time it sees a
+      given friendly; after that it quietly drops the target, so the cool-off
+      timer can't be re-armed forever. Cool-off shortened to 3s.
+    * Sub GetTarget (MOB method) had the same shape: it called DoBackoff and
+      /goto :Acquire, looping on target acquisition with no loot pass. It now
+      goes through SafeguardTarget and loots any corpse on the ground each
+      time around the :Acquire loop.
+
+v1.5.9
+- LOOT FIX (round 2) - corpses were STILL being skipped. Three more causes:
+    1) Every loot gate also tested !${Bool[${Spawn[npc radius 35].Aggressive}]}.
+       That checks only the FIRST npc the search returns, and the "npc" search
+       includes player pets -- so a group member's pet that is busy fighting
+       reads as "aggressive npc nearby" and blocks looting. New
+       Sub CheckHostilesNear / ${HostilesNear} scans the nearby npcs, skips
+       friendlies (IsFriendly) and only reports real hostiles. Used by every
+       loot gate and inside CheckForCorpses / LootMob_*.
+    2) Sub Stuck and the TurboLoot pass leave "/hidecorpse all" set, and a
+       HIDDEN corpse is not in the spawn list -- so CheckForCorpses probed,
+       found "no corpses" and walked away. It now issues /hidecorpse none
+       before probing.
+    3) HuntMethod ANY had no post-fight loot pass of its own (only the MOB
+       method did), so a corpse could be abandoned whenever the main loop
+       dived straight into the next pull. DoSinglePull_Any now loots on exit,
+       and the main loop no longer skips a corpse that is on the ground: if
+       one exists it resolves aggro first, then loots.
+- Added a debug line (Debugging on) printing corpse count, XTHaters,
+  HostilesNear and LootMethod at each loot check.
+
+v1.5.8
+- LOOT FIX (follow-up to the v1.5.7 friendly-fire work): corpses were left
+  unlooted after a backoff. Two causes:
+    1) The backoff cool-off in the main loop /continue'd past the
+       CheckForCorpses call. Looting is never unsafe, so the cool-off now
+       loots and only skips re-engagement.
+    2) Every loot gate was written as !${Me.XTarget}. ${Me.XTarget} counts ALL
+       populated xtarget slots -- including Group Member, Group Pet, My Pet
+       Target and Raid Assist slots -- which stay populated while a group
+       member or their pet is fighting. That is exactly the situation that
+       triggers a backoff, so after one the macro believed it was permanently
+       still in combat and never looted (and could stall the puller too).
+  New Sub UpdateHaterCount / ${XTHaters} counts only REAL, non-friendly
+  hostiles on the xtarget window; CheckForCorpses, LootMob_Turboloot,
+  LootMob_E3, LootMob_DC_Hunter, TargetShortest and the pull loop now gate on
+  ${XTHaters} instead of ${Me.XTarget}.
+- SafeguardTarget no longer re-runs the full backoff sequence for an ID it
+  already backed off from during the cool-off (repeat backoffs kept re-arming
+  the timer and starved the loot pass); it just drops the target quietly.
+
+v1.5.7
+- FRIENDLY FIRE FIX: after a mob died the macro could roll onto a group member
+  or a group member's pet and attack it. Two root causes:
+    1) ${Me.XTarget} with no index returns a COUNT, not a spawn ID. It was being
+       used as an ID in several places (/target id ${Me.XTarget},
+       /varset myTargetID ${Me.XTarget}, /e3bcg /target id ${Me.XTarget},
+       /nav id ${Me.XTarget}). With 1-3 xtargets that targets spawn ID 1/2/3 --
+       frequently a group member or their pet. All of these now resolve a real
+       enemy ID through the new Sub GetHaterID / ${SafeXTID}.
+    2) Sub Combat explicitly accepted ${Target.Type.Equal[pet]} as a valid kill
+       target, and the XTarget scan in DoClearTargets accepted ANY populated
+       xtarget slot (Group Member / Group Pet / My Pet Target slots included).
+- New Sub IsFriendly, Sub SafeguardTarget, Sub DoBackoff and Sub GetHaterID.
+  Every /attack on path is now gated on SafeguardTarget; if a friendly ends up
+  engaged we /backoff (self + /e3bcg), /attack off, /pet back off, stop nav/stick,
+  blacklist the ID and clear target.
 
 v1.5.6
 - PBAEO integration for ButtonMaster.
@@ -60,8 +165,8 @@ Sub Main
 	/declare runcounter 		int 		outer	0
 	/declare notkillable		int 		outer	0
 	/declare Announce			bool		outer	FALSE
-	/declare version			string		outer	1.5.6
-	/declare LastUpdated		string		outer	"Last Updated: August 12th, 2026 - 10:45:00 AM"
+	/declare version			string		outer	1.6.1
+	/declare LastUpdated		string		outer	"Last Updated: August 15th, 2026 - 10:25:00 AM"
 
 	/message ==================================================================
  	/call Declares
@@ -181,12 +286,51 @@ Sub Main
 	|----------------------------
 	|-------------------------While Not Dead 
 	/while (!${Me.State.Equal[DEAD]} && (${Zone.ID}==${startZone})) {
+		|-- Friendly-fire watchdog: runs every pass of the main loop.
+		/call SafeguardTarget
+		/call UpdateHaterCount
+		|-- Cool-off after a backoff so we don't instantly re-grab the friendly.
+		|-- NOTE: we still loot during the cool-off -- looting is never unsafe,
+		|-- and skipping it here is what left corpses on the ground after a
+		|-- backoff.
+		/if (${FriendlyBackoffTimer}) {
+			/if (${Debugging}) /echo Friendly backoff cool-off active (${FriendlyBackoffTimer})
+			|-- ALWAYS run the loot pass here. Previously this branch gated the
+			|-- loot on "nothing hostile nearby" and then /continue'd, so while
+			|-- backoffs kept re-arming the timer the macro never reached the
+			|-- normal loot block at all and corpses were abandoned.
+			|-- CheckForCorpses handles any live aggro internally.
+			|-- Drop any corpse still on target first, or the loot pass below
+			|-- can't do its job.
+			/call ClearCorpseTarget
+			/if (${LootCorpse} && ${Bool[${Spawn[Corpse radius 100]}]}) /call CheckForCorpses
+			/delay 5
+			/doevents
+			/continue
+		}
+		|-- Combat is over for this pass: never carry a corpse on target into
+		|-- the pull / loot logic below.
+		/call ClearCorpseTarget
 		/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]}) /call DoClearTargets
+		/call ClearCorpseTarget
 		/if (${Target.ID} && !${Me.XTarget} && !${Me.Casting.ID}) /squelch /target clear
 		|-----------------------------------------------
 		| Before we single pull ...   Check if we should loot Corpses.
 		|-----------------------------------------------
-		/if (${LootCorpse} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /call CheckForCorpses
+		|----------------------------------------------------------------
+		|-- If a corpse is on the ground we ALWAYS deal with it: resolve any
+		|-- aggro first (DoClearTargets loops until it is actually clear) and
+		|-- then loot, instead of skipping the loot pass and walking off to
+		|-- the next pull.
+		|----------------------------------------------------------------
+		/call UpdateHaterCount
+		/call CheckHostilesNear 35
+		/if (${LootCorpse} && ${Bool[${Spawn[Corpse radius 100]}]}) {
+			/if (${XTHaters} || ${HostilesNear}) /call DoClearTargets
+			|-- DoClearTargets can hand us back a corpse on target.
+			/call ClearCorpseTarget
+			/call CheckForCorpses
+		}
 		|-----------------------------------------------
 		/if (${HuntMethod.Equal[LOC]}) /call DoLocPull
 		/if (${HuntMethod.Equal[ANY]}) {
@@ -389,7 +533,18 @@ Sub Declares
 	/declare StartingPlat 		int    	outer ${Me.Platinum}
 	/declare PlatSession 		int    	outer 0  
 	
-	|------------------------------------------------------------ 
+	|------------------------------------------------------------
+	|-- FRIENDLY-FIRE SAFETY
+	|------------------------------------------------------------
+	/declare FriendlyAbort			bool	outer	FALSE
+	/declare XTHaters				int		outer	0
+	/declare HostilesNear			bool	outer	FALSE
+	/declare LastFriendlyID			int		outer	0
+	/declare SafeXTID				int		outer	0
+	/declare FriendlyBackoffTimer	timer	outer	0
+	|------------------------------------------------------------
+
+	|------------------------------------------------------------
 	/declare InAGroup 			bool   	outer 0 FALSE
 	/if (${Group.Members}>0) /varset InAGroup TRUE
 	/declare E3Detected			string 	outer NULL
@@ -434,19 +589,35 @@ Sub DoClearTargets
 	|--------------------------------------------------
 	|-- MAIN DOCLEARTARGETS LOGIC
 	|--------------------------------------------------
-	/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]} || (${Target.ID} && ${Target.Type.Equal[npc]} && ${Target.Aggressive})) {
-		
+	|-- NOTE: the gate below (and the loop-back at the bottom) used to test the
+	|-- RAW ${Me.XTarget} count. That count includes CORPSE slots, so once the
+	|-- last mob died and its corpse stayed in the window this sub kept looping
+	|-- with nothing alive to fight -- it never returned, and the loot pass that
+	|-- lives after every call site never ran. ${XTHaters} filters out corpses
+	|-- (and friendlies), which is exactly what "am I still in a fight?" means.
+	/call UpdateHaterCount
+	/if (${XTHaters} || ${Bool[${Spawn[npc radius 35].Aggressive}]} || (${Target.ID} && ${Target.Type.Equal[npc]} && ${Target.Aggressive})) {
+
 		:gotoloopkeepfighting
 		|------------------------
 		/if (${Me.Sitting} || ${Me.Feigning}) /stand
 		|------------------------
+
+		|------------------------------------------------------------------
+		|-- SAFETY GATE: if we have rolled onto a PC / merc / pet / group
+		|-- member at any point in this fight loop, /backoff and bail out.
+		|------------------------------------------------------------------
+		/call SafeguardTarget
+		/if (${FriendlyAbort}) {
+			/varset CurrentTarget 0
+			/return
+		}
+		|------------------------------------------------------------------
 		
 		|---------------------------------
-		| Cler Target if Target is Corpse.
+		| Clear Target if Target is Corpse.
 		|---------------------------------
-		/if (${Target.Type.Find[corpse]}) {
-			/squelch /target clear
-		}
+		/call ClearCorpseTarget
 		|---------------------------------
 		
 		|--------------------------------------------------------------------------------------------------
@@ -481,6 +652,13 @@ Sub DoClearTargets
 			/delay 5
 			/target id ${NearestSpawn[npc radius 35 targetable].ID}
 			/delay 5
+			|-- The "npc" search can still hand back a player's pet on some
+			|-- builds -- validate before we commit to it.
+			/call SafeguardTarget
+			/if (${FriendlyAbort}) {
+				/varset CurrentTarget 0
+				/return
+			}
 			|------------
 			/if (${CurrentTarget}!=${NearestSpawn[npc radius 35 targetable].ID}) {
 				/if (${Target.ID}!=0) /message \ayTargetting aggressive mob \aoID: \am[\at${NearestSpawn[npc radius 35 targetable].ID}\am] \aoName: \am[\at${NearestSpawn[npc radius 35 targetable].CleanName}\am]\ay and attacking !\ax
@@ -569,7 +747,17 @@ Sub DoClearTargets
 				|------------------
 				/if	(${Me.XTarget}) {
 					/for i 1 to ${Me.XTargetSlots}
-						/if (${Me.XTarget[${i}].ID}) {	
+						|-- Skip empty slots, corpses, and -- critically -- slots
+						|-- that are not real aggro (Group Member / Group Pet /
+						|-- My Pet Target / Raid Assist slots all live here too).
+						/if (!${Me.XTarget[${i}].ID}) /continue
+						/if (${Me.XTarget[${i}].ID}==${LastFriendlyID}) /continue
+						/if (${Spawn[id ${Me.XTarget[${i}].ID}].Type.Equal[Corpse]}) /continue
+						/if (!${Me.XTarget[${i}].TargetType.Find[Hater]} && !${Spawn[id ${Me.XTarget[${i}].ID}].Type.Equal[NPC]}) /continue
+						/call IsFriendly ${Me.XTarget[${i}].ID}
+						/if (${Macro.Return}) /continue
+
+						/if (${Me.XTarget[${i}].ID}) {
 							|-----
 							/if (${Me.XTarget} && (${Me.XTarget[${i}].Distance}>20) && ${Navigation.PathExists[id ${Me.XTarget[${i}].ID}]}) {
 								/squelch /nav id ${Me.XTarget[${i}].ID}
@@ -581,9 +769,14 @@ Sub DoClearTargets
 								/squelch /e3bcgz /moveto id ${Me.XTarget[${i}].ID}
 							}
 							|-----
-							/delay 5			
+							/delay 5
 							/target id ${Me.XTarget[${i}].ID}
-							/delay 5		
+							/delay 5
+							/call SafeguardTarget
+							/if (${FriendlyAbort}) {
+								/varset CurrentTarget 0
+								/return
+							}
 							|------------
 							/if (${CurrentTarget}!=${Me.XTarget[${i}].ID}) {
 								/if (${Target.ID}!=0) /message \arFound a \am[\atXTarget\am]\ar fleeing mob! \ayTargetting \aoID: \am[\at${Me.XTarget[${i}].ID}\am] \ayName\ao: \am[\at${Me.XTarget[${i}].CleanName}\am]\ay and attacking !\ax
@@ -688,7 +881,11 @@ Sub DoClearTargets
 		|-------------------------- DO BURNS -----------------------------------------
 		
 		|--------------------------------------------------
-		/if	(${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]} || (${Target.ID} && ${Target.Type.Equal[npc]} && ${Target.Aggressive})) /goto :gotoloopkeepfighting
+		|-- ${XTHaters}, not ${Me.XTarget}: a corpse in the xtarget window is
+		|-- not a reason to keep fighting, and looping on one used to hang the
+		|-- macro here forever with loot on the ground.
+		/call UpdateHaterCount
+		/if	(${XTHaters} || ${Bool[${Spawn[npc radius 35].Aggressive}]} || (${Target.ID} && ${Target.Type.Equal[npc]} && ${Target.Aggressive})) /goto :gotoloopkeepfighting
 		|--------------------------------------------------
 	}
 	|--------------------------------------------------
@@ -713,6 +910,10 @@ Sub DoClearTargets
 	
 	|-----------------------------------
 	/if (!${Me.XTarget} || (!${Target.ID} && !${Bool[${Spawn[npc radius 50].Aggressive}]})) /squelch /target clear
+	|-- NOTE: deliberately NOT calling ClearCorpseTarget on the way out.
+	|-- CheckForCorpses calls this sub while it is holding the corpse it is
+	|-- about to loot on target; clearing here would pull the rug out from
+	|-- under the loot subs. Every other caller calls ClearCorpseTarget itself.
 	|-----------------------------------
 	/if (${Debugging}) /echo Sub DoClearTargets Exit
 /return
@@ -799,7 +1000,8 @@ Sub DoSinglePull_Any(string Enemy)
 		/message \arAttacking \ay[\apAnything I can get my grubby paws on\ay]\ar.
 		/varset reportTarget ${reportTarget.OriginalValue}
 		|--------------------------------------------------	
-		/if (${myTargetID} && !${Target.Type.Equal[Corpse]} && !${Target.Type.Equal[PC]}) {
+		/call SafeguardTarget
+		/if (${myTargetID} && !${FriendlyAbort} && !${Target.Type.Equal[Corpse]} && !${Target.Type.Equal[PC]}) {
 			/if (${Spawn[id ${Target.ID}]} && ${Spawn[id ${Target.ID}].Distance} < 30) {
 				/if (${Target.ID}) /face
 				/squelch /attack on
@@ -817,9 +1019,10 @@ Sub DoSinglePull_Any(string Enemy)
 			}
 			/if (${AssistMe}) {
 				/if (${Debugging}) /e3bcg (Line: ${Macro.CurLine}) killthis
+				/call GetHaterID
 				/squelch /e3bcg /nav id ${Me.ID}
-				/squelch /e3bcg /target id ${Me.XTarget}
-				/timed 10 /squelch /e3bcgz /assistme
+				/if (${SafeXTID}) /squelch /e3bcg /target id ${SafeXTID}
+				/if (${SafeXTID}) /timed 10 /squelch /e3bcgz /assistme
 				/call DoClearTargets
 				/doevents
 				|/timed 15 /squelch /e3bcgz /pet attack
@@ -833,18 +1036,18 @@ Sub DoSinglePull_Any(string Enemy)
 	
 	:findMob
 	/if (${Debugging}) /echo FindMob DoSinglePull
-	/if (${Target.Type.Equal[corpse]}) {
-		/if (${Target.ID} == ${myTargetID}) /varset myTargetID 0
-		/squelch /target clear
-	}
+	|-- Never start a target search with a corpse on target (ClearCorpseTarget
+	|-- also zeroes myTargetID when it pointed at that corpse).
+	/call ClearCorpseTarget
 	/if (${Window[RespawnWnd].Open}) /call GroupDeathChk
 	/if (!${Me.XTarget} && ${CheckBots}) {
 		/call GroupDeathChk
 		/call GroupManaChk
 		/call GroupEndChk
 	}
-	/if (${Debugging}) /echo \aymyTargetID has an ID: ${Spawn[id ${myTargetID}].ID} - is a corpse: ${Spawn[id ${myTargetID}].Type.Equal[Corpse]} - I have an XTarget: !${Me.XTarget}
-	/if (!${Spawn[id ${myTargetID}].ID} || ${Spawn[id ${myTargetID}].Type.Equal[Corpse]} && !${Me.XTarget} && !${Me.Casting.ID}) {
+	/call UpdateHaterCount
+	/if (${Debugging}) /echo \aymyTargetID has an ID: ${Spawn[id ${myTargetID}].ID} - is a corpse: ${Spawn[id ${myTargetID}].Type.Equal[Corpse]} - I have a real hater: ${XTHaters}
+	/if (!${Spawn[id ${myTargetID}].ID} || ${Spawn[id ${myTargetID}].Type.Equal[Corpse]} && !${XTHaters} && !${Me.Casting.ID}) {
 		/message \ayLooking for a target!
 		/varset myTargetID 0
 		|-------------------
@@ -854,11 +1057,15 @@ Sub DoSinglePull_Any(string Enemy)
 		/message \atMy Target: \ay[\ap${Spawn[id ${myTargetID}].Name}\ay]
 	} else {
 		/if (${Debugging}) /echo \ayI have an XTarget so I'm going to set that as my target.
-		/if (${Me.XTarget}) {
-			/varset myTargetID ${Me.XTarget}
+		|-- Only a REAL hater counts here; a group member / group pet sitting in
+		|-- the xtarget window must not stall the pull loop.
+		/if (${XTHaters}) {
+			|-- ${Me.XTarget} is a COUNT, not an ID -- resolve a real enemy ID.
+			/call GetHaterID
+			/varset myTargetID ${SafeXTID}
 			|---------------------------------------
 			/if (${Debugging}) /echo CALL COMBAT
-			/if (${Me.XTarget} && ${Spawn[id ${Target.ID}].Distance} < 30) /call combat
+			/if (${SafeXTID} && ${Spawn[id ${Target.ID}].Distance} < 30) /call combat
 			/if (${Debugging}) /echo END CALL COMBAT
 			|---------------------------------------
 		}
@@ -924,8 +1131,31 @@ Sub DoSinglePull_Any(string Enemy)
 	/delay 5
 	|----------------------------------------------------------------------------------------------------
 	/docommand ${If[${PullWithRange}>30,/stop,/stick moveback uw 10]}
-	/if (${Spawn[${myTargetID}].Distance}<=30 && !${Spawn[${myTargetID}].Aggressive}) /multi ; /squelch /attack on ; /face
+	|-- Validate before swinging: never open on a PC, merc, pet or group member.
+	/call SafeguardTarget
+	/if (!${FriendlyAbort} && ${myTargetID} && ${myTargetID}!=${LastFriendlyID}) {
+		/call IsFriendly ${myTargetID}
+		/if (${Macro.Return}) {
+			/call DoBackoff ${myTargetID}
+		} else /if (${Spawn[${myTargetID}].Distance}<=30 && !${Spawn[${myTargetID}].Aggressive}) {
+			/multi ; /squelch /attack on ; /face
+		}
+	}
 	|----------------------------------------------------------------------------------------------------
+
+	|----------------------------------------------------------------
+	|-- Post-fight loot pass: HuntMethod ANY used to rely purely on the
+	|-- main loop for looting, so a corpse could be left behind whenever
+	|-- the loop dived straight back into another pull.
+	|----------------------------------------------------------------
+	|-- Fight's done -- make sure a corpse isn't still sitting on target, or the
+	|-- loot pass below has nothing to work with.
+	/call ClearCorpseTarget
+	/call UpdateHaterCount
+	/call CheckHostilesNear 35
+	/if (${LootCorpse} && !${XTHaters} && !${HostilesNear} && ${Bool[${Spawn[Corpse radius 100]}]}) /call CheckForCorpses
+	|----------------------------------------------------------------
+
 	|-----------------------------------------------
 	/if (${Debugging}) /echo DoSinglePull_Any Sub Exit
 /return
@@ -936,6 +1166,7 @@ Sub DoSinglePull_Any(string Enemy)
 | --------------------------------------------------------------------------------------------
 Sub TargetShortest
 	/if (${Debugging}) /echo Sub TargetShortest Entry
+	/call UpdateHaterCount
 	
 	/target clear
 	/delay 5
@@ -999,17 +1230,33 @@ Sub TargetShortest
 		/varset notkillable 0
 	} else {
 		/varset myTargetID 0
+		|-- live check for the wait, then refresh the real-hater count
 		/delay 5s ${Me.XTarget} == 0
-		/if (!${Me.XTarget}) {
-			/if (!${Announce}) {				
-				/if (!${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /call ReturnToCamp
+		/call UpdateHaterCount
+		/if (!${XTHaters}) {
+			|----------------------------------------------------------------
+			|-- COMBAT IS OVER AND THERE IS NOTHING LEFT TO KILL.
+			|-- This is the exact spot the macro used to park itself with the
+			|-- last mob's corpse still on target. Drop it, then loot before we
+			|-- head back to camp / sit down for respawns.
+			|----------------------------------------------------------------
+			/call ClearCorpseTarget
+			/call CheckHostilesNear 35
+			/if (${LootCorpse} && !${HostilesNear} && ${Bool[${Spawn[Corpse radius 100]}]}) {
+				/call CheckForCorpses
+				/call ClearCorpseTarget
+				/call UpdateHaterCount
+			}
+			|----------------------------------------------------------------
+			/if (!${Announce}) {
+				/if (!${XTHaters} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /call ReturnToCamp
 				/message No more mobs to pull, lets Wait for Respawn!
 				/varset Announce TRUE
 			}
 			/varset notkillable 0
 			/if (${Me.Standing} && !${Navigation.Active}) /sit
 		}
-		/if (${Me.XTarget}) /return
+		/if (${XTHaters}) /return
 	}
 	/delay 1
 	/if (${Debugging}) /echo Sub TargetShortest exit
@@ -1018,7 +1265,7 @@ Sub TargetShortest
 	/if (${Debugging} && ${BackUpTimer}>1) /echo \arCould Be Stuck ${BackUpTimer}
 	|------------------------
 	/if (${BackUpTimer}>10) {
-		/if (!${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /call ReturnToCamp
+		/if (!${XTHaters} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /call ReturnToCamp
 		/delay 1s
 		/message \ayHaving trouble getting to a target.. Attempting to get back on mesh.
 		/if (${Debugging}) /echo Setting BackUpTimer Plus 1
@@ -1037,17 +1284,30 @@ Sub TargetShortest
 | --------------------------------------------------------------------------------------------
 Sub Combat
 	/if (${Debugging}) /echo Sub Combat Entry
-	/if (${Target.ID} && (${Target.Type.Equal[npc]} || ${Target.Type.Equal[pet]})) {
+
+	|-------------------------------------------------------------------------
+	|-- SAFETY: never enter combat on a friendly. NOTE: "pet" is NO LONGER an
+	|-- acceptable target type here -- a group member's pet is a Pet spawn and
+	|-- that is exactly how we used to end up beating on our own team.
+	|-------------------------------------------------------------------------
+	/call SafeguardTarget
+	/if (${FriendlyAbort}) /return
+	|-------------------------------------------------------------------------
+
+	/if (${Target.ID} && ${Target.Type.Equal[npc]}) {
 		/if (${Navigation.Active}) /squelch /nav stop
 		/stick uw loose moveback 8
 		|/setchattitle Killing ${Target.CleanName}
 		/if (${AssistMe} && !${UseCWTN} && !${UseRGMercs}) {
 			/if (${Debugging}) /e3bcg (Line: ${Macro.CurLine}) killthis
+			/call GetHaterID
 			/squelch /e3bcg /nav id ${Me.ID}
-			/squelch /e3bcg /target id ${Me.XTarget}
-			/timed 10 /squelch /e3bcg /pet attack
-			/timed 15 /squelch /e3bcg /pet swarm
-			/timed 20 /squelch /e3bcg /assistme
+			/if (${SafeXTID}) {
+				/squelch /e3bcg /target id ${SafeXTID}
+				/timed 10 /squelch /e3bcg /pet attack
+				/timed 15 /squelch /e3bcg /pet swarm
+				/timed 20 /squelch /e3bcg /assistme
+			}
 		}
 		/if (${Select[${Me.Class.ShortName},SHD,MAG,NEC,BST,SHM,ENC,DRU]} && ${Me.Pet.ID}) {
 			/pet attack
@@ -1061,7 +1321,12 @@ Sub Combat
 			}
 		:waitTillDead
 
-		/if (${Target.ID} && ${Me.CombatState.Equal[Combat]} && (${Target.Type.Equal[npc]} || ${Target.Type.Equal[pet]})) {
+		|-- Re-validate every pass: the mob can die mid-loop and the client can
+		|-- roll our target onto a nearby friendly (group member / group pet).
+		/call SafeguardTarget
+		/if (${FriendlyAbort}) /return
+
+		/if (${Target.ID} && ${Me.CombatState.Equal[Combat]} && ${Target.Type.Equal[npc]}) {
 			/if (!${Me.Combat}) {
 			/if (${Spawn[id ${Target.ID}].Distance} > 30) /squelch /nav id ${Target.ID}
 			/if (${Select[${Me.Class.ShortName},SHD,MAG,NEC,BST,SHM,ENC,DRU]} && ${Me.Pet.ID}) {
@@ -1103,18 +1368,29 @@ Sub Combat
 			/goto :waitTillDead
 			/varset notkillable 0
 		} else /if (${Target.Type.Equal[corpse]}) {
-			/target clear
+			|-- Mob died: drop the corpse off target (verified) so the loot
+			|-- pass in the caller can actually run.
+			/call ClearCorpseTarget
 			/varset myTargetID 0
 		}
 	} else /if (${Me.XTarget}) {
-		/if (${Spawn[id ${Me.XTarget} radius 30 zradius 50].ID} && ${Spawn[id ${Me.XTarget} radius 30 zradius 50].LineOfSight}) {
+		|-- Resolve a REAL enemy ID first; ${Me.XTarget} is a count, not an ID.
+		/call GetHaterID
+		/if (!${SafeXTID}) {
+			/if (${Debugging}) /echo No valid (non-friendly) XTarget to engage.
+			/if (${Me.Combat}) /attack off
+			/return
+		}
+		/if (${Spawn[id ${SafeXTID} radius 30 zradius 50].ID} && ${Spawn[id ${SafeXTID} radius 30 zradius 50].LineOfSight}) {
 			/if (${Navigation.Active}) /nav stop
 			/if (${AssistMe}) {
-                /if (${Debugging}) /e3bcg (Line: ${Macro.CurLine}) target XTarget ${Spawn[id ${Me.XTarget}].Name}
-                /squelch /e3bcg /target id ${Me.XTarget}
+                /if (${Debugging}) /e3bcg (Line: ${Macro.CurLine}) target XTarget ${Spawn[id ${SafeXTID}].Name}
+                /squelch /e3bcg /target id ${SafeXTID}
             } else {
-                /target id ${Me.XTarget}
-				/if (${Spawn[id ${Me.XTarget}].Distance} > 30) /squelch /nav id ${Me.XTarget}
+                /target id ${SafeXTID}
+				/if (${Spawn[id ${SafeXTID}].Distance} > 30) /squelch /nav id ${SafeXTID}
+				/call SafeguardTarget
+				/if (${FriendlyAbort}) /return
 				/if (${Select[${Me.Class.ShortName},SHD,MAG,NEC,BST,SHM,ENC,DRU]} && ${Me.Pet.ID}) {
 					/pet attack
 					}
@@ -1125,20 +1401,20 @@ Sub Combat
 				/if (${UseClickDamage}) /call Clickies_Damage
 			}
             }
-			|/setchattitle Handling add, ${Spawn[${Me.XTarget}].CleanName}
-		} else /if (${Spawn[id ${Me.XTarget}].Distance} > 30 || !${Spawn[id ${Me.XTarget} radius 30 zradius 50].LineOfSight}) {
-			/squelch /nav id ${Me.XTarget}
+			|/setchattitle Handling add, ${Spawn[${SafeXTID}].CleanName}
+		} else /if (${Spawn[id ${SafeXTID}].Distance} > 30 || !${Spawn[id ${SafeXTID} radius 30 zradius 50].LineOfSight}) {
+			/squelch /nav id ${SafeXTID}
 			/if (!${Me.CombatState.Equal[Combat]}) {
                 /if (${Debugging}) /e3bcg (Line: ${Macro.CurLine}) target me and stick (DoSinglePull1).
                 /squelch /e3bcg /target id ${Me.ID}
                 /delay 5
                 /squelch /e3bcg /stick 10 loose moveback uw
             }
-			|/setchattitle Navigating to add ${Spawn[id ${Me.XTarget}].CleanName}
+			|/setchattitle Navigating to add ${Spawn[id ${SafeXTID}].CleanName}
 			/varset BackUpTimer 0
-			/while (${Spawn[${Me.XTarget}].Distance} > 30) {
+			/while (${Spawn[${SafeXTID}].Distance} > 30) {
 				/if (!${Navigation.Active}) {
-					/squelch /nav id ${Me.XTarget}
+					/squelch /nav id ${SafeXTID}
 					/if (!${Me.CombatState.Equal[Combat]}) {
                         /if (${Debugging}) /e3bcg (Line: ${Macro.CurLine}) target me and stick (DoSinglePull2).
                         /squelch /e3bcg /target id ${Me.ID}
@@ -1148,7 +1424,7 @@ Sub Combat
                 }
                 /delay 10
 				/if (!${courseCorrection}) {
-					/squelch /nav id ${Me.XTarget}
+					/squelch /nav id ${SafeXTID}
 					/varset courseCorrection ${courseCorrection.OriginalValue}
 				}
 			/call SetLoc
@@ -1158,13 +1434,19 @@ Sub Combat
 		}
             /if (${AssistMe} && !${UseCWTN} && !${UseRGMercs}) {
                 /if (${Debugging}) /e3bcg (Line: ${Macro.CurLine}) killthis
+				/call GetHaterID
 				/squelch /e3bcg /nav id ${Me.ID}
-                /squelch /e3bcg /target id ${Me.XTarget}
-                /timed 10 /squelch /e3bcg /pet attack
-                /timed 15 /squelch /e3bcg /pet swarm
-                /timed 20 /squelch /e3bcg /assistme
+				/if (${SafeXTID}) {
+					/squelch /e3bcg /target id ${SafeXTID}
+					/timed 10 /squelch /e3bcg /pet attack
+					/timed 15 /squelch /e3bcg /pet swarm
+					/timed 20 /squelch /e3bcg /assistme
+				}
             }
 		/if (${Spawn[id ${Target.ID}].Distance} > 30) /squelch /nav id ${Target.ID}
+		|-- Final gate before swinging
+		/call SafeguardTarget
+		/if (${FriendlyAbort}) /return
 		/if (${Select[${Me.Class.ShortName},SHD,MAG,NEC,BST,SHM,ENC,DRU]} && ${Me.Pet.ID}) {
 			/pet attack
 			}
@@ -1274,7 +1556,11 @@ Sub DoSinglePull_Name(string Enemy)
 	|----------------------------------------------------------------
 	/if (${LootCorpse} && ${Bool[${Spawn[Corpse radius 100]}]}) {
 		/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]}) /call DoClearTargets
+		|-- CombatSub deliberately leaves a corpse on target; clear it here so
+		|-- CheckForCorpses starts from a clean slate.
+		/call ClearCorpseTarget
 		/call CheckForCorpses
+		/call ClearCorpseTarget
 	}
 	|----------------------------------------------------------------	
 	
@@ -1318,20 +1604,29 @@ Sub DoSinglePull_Name(string Enemy)
 
 :Acquire
   /call CheckAggro
-  /if (${Target.Type.Equal[Corpse]}) /squelch /target clear
+  |-- A corpse left on target blocks the loot pass below AND makes the target
+  |-- validation further down chew on something that can never die.
+  /call ClearCorpseTarget
+  |-- If a corpse is lying here, deal with it before hunting the next mob.
+  /call UpdateHaterCount
+  /call CheckHostilesNear 35
+  /if (${LootCorpse} && !${XTHaters} && !${HostilesNear} && ${Bool[${Spawn[Corpse radius 100]}]}) {
+    /call CheckForCorpses
+    /call ClearCorpseTarget
+  }
   
   /for RV_CurrentRadius 10 to ${RV_MaxRadius} step ${RV_StepValue}
     /for RV_TargetSub 1 to ${RV_MobArray.Size}
     :BadTarget
       /if (${Target.ID}==${Me.ID} && !${Me.Casting.ID}) {
-        /if (!${BadMeTarget}) /message You have yourself on target, ands are NOT casting, issueing a /tar clear.
+        /if (!${BadMeTarget}) /message You have yourself on target, and are NOT casting, issueing a /tar clear.
         /varset BadMeTarget 1
         /delay 1s
         /target clear
 		/goto :BadTarget
       }
       /if (${Target.Type.Equal[PC]} && !${Me.Casting.ID}) {
-        /if (!${BadPCTarget}) /message You have a PC on target, ands are NOT casting, issueing a /tar clear.
+        /if (!${BadPCTarget}) /message You have a PC on target, and are NOT casting, issueing a /tar clear.
         /varset BadPCTarget 1
         /delay 1s
 		/target clear
@@ -1398,7 +1693,8 @@ Sub DoSinglePull_Name(string Enemy)
           /goto :Acquire
         }
 		
-        /if (${Target.ID}==${Me.ID}) {
+        /if (${Target.ID}==${Me.ID}) {		
+		  /call CheckCasting
           /message \ar You have yourself targeted...\ax
           /varset RV_InvalidTargetID ${Target.ID}
           /call ResetSub
@@ -1420,7 +1716,22 @@ Sub DoSinglePull_Name(string Enemy)
           /call ResetSub
           /squelch /target clear
           /goto :Acquire
-        }		
+        }
+
+        |-- Catch-all friendly check (raid pets, charmed pets, mercs, any
+        |-- PC-owned spawn). SafeguardTarget runs the full backoff the first
+        |-- time and quietly drops the target on repeats, so a friendly that
+        |-- keeps re-acquiring can't spin us here forever.
+        /call SafeguardTarget
+        /if (${FriendlyAbort}) {
+          /varset RV_InvalidTargetID ${LastFriendlyID}
+          /call ResetSub
+          /squelch /target clear
+          |-- don't walk away from loot while we sort this out
+          /if (${LootCorpse} && ${Bool[${Spawn[Corpse radius 100]}]}) /call CheckForCorpses
+          /call ClearCorpseTarget
+          /goto :Acquire
+        }
 		
         /varset RV_HasTarget 1
         /varset RV_MyTargetName ${Target.CleanName}
@@ -1453,6 +1764,14 @@ Sub DoSinglePull_Name(string Enemy)
 |SUB: CombatSub
 | --------------------------------------------------------------------------------------------------
   Sub CombatSub
+
+  |-- SAFETY: never open on a friendly.
+  /call SafeguardTarget
+  /if (${FriendlyAbort}) {
+    /call ResetSub
+    /return
+  }
+
   /message \ar --- Attacking Mob NOW! \ax
   /varset RV_Fighting 1
   /varset RV_TargetDead 0
@@ -1477,9 +1796,28 @@ Sub DoSinglePull_Name(string Enemy)
   
 :CombatLoop
   /doevents
-  
-  /if (!${Target.ID}) {
-    /if (${Target.Type.Equal[Corpse]}) /squelch /target clear
+
+  |-- Re-validate each pass -- the mob dying can roll us onto a friendly.
+  /call SafeguardTarget
+  /if (${FriendlyAbort}) {
+    /varset RV_Fighting 0
+    /varset RV_TargetDead 1
+    /call ResetSub
+    /return
+  }
+
+  |----------------------------------------------------------------------
+  |-- "The mob is dead" test.
+  |-- This used to be "/if (!${Target.ID})" ONLY. When a mob dies the client
+  |-- normally leaves its CORPSE on target, so ${Target.ID} is still non-zero
+  |-- -- this block never ran, ${RV_TargetDead} never got set, and the loop at
+  |-- the bottom spun here forever with a corpse on target and loot rotting on
+  |-- the ground. (SafeguardTarget deliberately ignores corpses, so nothing
+  |-- else was going to break us out either.) A corpse on target now counts as
+  |-- "combat over".
+  |----------------------------------------------------------------------
+  /if (!${Target.ID} || ${Target.Type.Equal[Corpse]}) {
+    /call ClearCorpseTarget
     /attack off
     /keypress forward
     /keypress back
@@ -1506,12 +1844,20 @@ Sub DoSinglePull_Name(string Enemy)
 | --------------------------------------------------------------------------------------------------
   Sub CheckAggro
 
+  |-- ${Me.XTarget} is a COUNT, not a spawn ID. Targeting it directly is what
+  |-- used to put a group member / group pet on target. Resolve a real hater.
   /if (!${Target.ID} && ${Me.XTarget}) {
-    /target id ${Me.XTarget}
-    /varset RV_MyTargetID ${Target.ID}
-    /varset RV_MyTargetDead 0
-    /varset RV_HasTarget 1
-    /varset RV_MyTargetName ${Target.CleanName}
+    /call GetHaterID
+    /if (${SafeXTID}) {
+      /target id ${SafeXTID}
+      /delay 5
+      /call SafeguardTarget
+      /if (${FriendlyAbort}) /return
+      /varset RV_MyTargetID ${Target.ID}
+      /varset RV_MyTargetDead 0
+      /varset RV_HasTarget 1
+      /varset RV_MyTargetName ${Target.CleanName}
+    }
   }
 
   /return
@@ -1756,7 +2102,11 @@ Sub LocPullStepMove(string LocPull_Step)
 		}
 		|-----------------------------------------------
 		| Before we go to next step ...   ECheck if we should loot Corpses.
-		/if (${LootCorpse} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /call CheckForCorpses
+		/call UpdateHaterCount
+		/call CheckHostilesNear 35
+		|-- Combat is over here: never leave a corpse on target across the loot gate.
+		/call ClearCorpseTarget
+		/if (${LootCorpse} && !${XTHaters} && !${HostilesNear}) /call CheckForCorpses
 		| Before we go to next step ...   EXIT the loop if we have mission success !
 		|-----------------------------------------------
     /next x
@@ -1772,7 +2122,11 @@ Sub LocPullStepMove(string LocPull_Step)
 	|----------------------------------------------------------------
 	|-- Clear the camp location of any corpses before the next cycle.
 	|----------------------------------------------------------------
-	/if (${LootCorpse} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /call CheckForCorpses
+	/call UpdateHaterCount
+	/call CheckHostilesNear 35
+	|-- Combat is over here: never leave a corpse on target across the loot gate.
+	/call ClearCorpseTarget
+	/if (${LootCorpse} && !${XTHaters} && !${HostilesNear}) /call CheckForCorpses
 	|----------------------------------------------------------------
 
 	|------------------------------------------
@@ -1846,13 +2200,28 @@ Sub WaitForSpawns
 	| re-checking, so if aggro landed mid-wait we didn't notice/react until
 	| the whole timer finished. Wait it out a second at a time instead, so
 	| aggro breaks us out immediately no matter when it happens.
+	|-- Nothing left to kill: drop any corpse still on target and take one last
+	|-- loot pass before we settle in for the respawn timer.
+	/call ClearCorpseTarget
+	/call UpdateHaterCount
+	/call CheckHostilesNear 35
+	/if (${LootCorpse} && !${XTHaters} && !${HostilesNear} && ${Bool[${Spawn[Corpse radius 100]}]}) {
+		/call CheckForCorpses
+		/call ClearCorpseTarget
+	}
+
 	/varset WaitForSpawnsTimer ${RV_SpawnRecheckTimer}
-	/while (${WaitForSpawnsTimer} > 0 && !${Me.Combat} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) {
+	|-- ${XTHaters}, not the raw ${Me.XTarget} count: a CORPSE sitting in the
+	|-- xtarget window used to make this skip the respawn wait entirely.
+	/call UpdateHaterCount
+	/while (${WaitForSpawnsTimer} > 0 && !${Me.Combat} && !${XTHaters} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) {
 		/delay 1s
 		/varcalc WaitForSpawnsTimer ${WaitForSpawnsTimer} - 1
 		/message \ay-- Time left waiting for spawns: \am(\ag${WaitForSpawnsTimer}\am)\ay second(s).\ax
+		/call UpdateHaterCount
 	}
 	/call DoClearTargets
+	/call ClearCorpseTarget
 	|-----------------------------------------------
 	
 	/if (${Debugging}) /echo Sub WaitForSpawns Exit
@@ -2041,7 +2410,11 @@ Sub NavToLoc2(int Y,int X,int Z)
 				/call Group2Me
 				|------  CALL GROUP TO ME To FIGHT
 				/call DoClearTargets
-				/if (${LootCorpse} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /call CheckForCorpses
+				/call UpdateHaterCount
+				/call CheckHostilesNear 35
+				|-- Combat is over here: never leave a corpse on target across the loot gate.
+				/call ClearCorpseTarget
+				/if (${LootCorpse} && !${XTHaters} && !${HostilesNear}) /call CheckForCorpses
 				/doevents
 				/if (${UseClickDamage}) /call Clickies_Damage
 			} else {
@@ -2067,7 +2440,11 @@ Sub NavToLoc2(int Y,int X,int Z)
 				/call Group2Me
 				|------  CALL GROUP TO ME To FIGHT
 				/call DoClearTargets
-				/if (${LootCorpse} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /call CheckForCorpses
+				/call UpdateHaterCount
+				/call CheckHostilesNear 35
+				|-- Combat is over here: never leave a corpse on target across the loot gate.
+				/call ClearCorpseTarget
+				/if (${LootCorpse} && !${XTHaters} && !${HostilesNear}) /call CheckForCorpses
 				/doevents
 				/if (${UseClickDamage}) /call Clickies_Damage
 			} else {
@@ -2137,7 +2514,11 @@ Sub NavToMobID(int MobID)
 				/call Group2Me
 				|------  CALL GROUP TO ME To FIGHT
 				/call DoClearTargets
-				/if (${LootCorpse} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /call CheckForCorpses
+				/call UpdateHaterCount
+				/call CheckHostilesNear 35
+				|-- Combat is over here: never leave a corpse on target across the loot gate.
+				/call ClearCorpseTarget
+				/if (${LootCorpse} && !${XTHaters} && !${HostilesNear}) /call CheckForCorpses
 				/doevents
 				/if (${UseClickDamage}) /call Clickies_Damage
 			} else {
@@ -2165,7 +2546,11 @@ Sub NavToMobID(int MobID)
 				/call Group2Me
 				|------  CALL GROUP TO ME To FIGHT
 				/call DoClearTargets
-				/if (${LootCorpse} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /call CheckForCorpses
+				/call UpdateHaterCount
+				/call CheckHostilesNear 35
+				|-- Combat is over here: never leave a corpse on target across the loot gate.
+				/call ClearCorpseTarget
+				/if (${LootCorpse} && !${XTHaters} && !${HostilesNear}) /call CheckForCorpses
 				/doevents
 				/if (${UseClickDamage}) /call Clickies_Damage
 			} else {
@@ -2319,15 +2704,31 @@ Sub Zoning
 | --------------------------------------------------------------------------------------------
   Sub CheckForCorpses
   /if (${Debugging}) /echo Sub CheckForCorpses Entry
+  /call UpdateHaterCount
+  /call CheckHostilesNear 50
 
-  /if (${Target.ID} && (!${Me.XTarget} || !${Bool[${Spawn[npc radius 35].Aggressive}]})) /squelch /target clear
-  
+  |-- ALWAYS start from a clean target. A corpse left over from the fight that
+  |-- just ended is the single most common thing sitting here, and working the
+  |-- loot list from a stale corpse target is what made this sub look like it
+  |-- "never kicked off". ClearCorpseTarget is a no-op unless the target really
+  |-- is a corpse and there is no live hater left.
+  /call ClearCorpseTarget
+  /if (${Target.ID} && (!${XTHaters} || !${HostilesNear})) /squelch /target clear
+
   /call PCnGMCheck
+
+  |-- Sub Stuck and the TurboLoot pass both leave "/hidecorpse all" set, and a
+  |-- hidden corpse is NOT in the spawn list -- the probe below then reports
+  |-- "no corpses" and we walk away from loot. Always unhide before probing.
+  /hidecorpse none
+  /delay 5
+
   /message \ay- Checking for missed corpse(s).
-  
+
   /delay 1s ${Spawn[corpse radius 100].ID}
 	
-  |--------------------------------------	
+  |--------------------------------------
+ /if (${Debugging}) /echo LOOT CHECK: corpses=${SpawnCount[corpse radius 100]} XTHaters=${XTHaters} HostilesNear=${HostilesNear} LootMethod=${LootMethod}
  /if (${Bool[${Spawn[Corpse radius 100].ID}]}) {
 	/message \at+++ \ayLooks like we have \am(\ag${SpawnCount[corpse radius 100]}\am)\ay corpse(s) to loot.\ax
 	/squelch /target ${Spawn[corpse radius 100]}
@@ -2338,6 +2739,8 @@ Sub Zoning
   |--------------------------------------	
 
 :CheckAgain
+  /call UpdateHaterCount
+  /call CheckHostilesNear 50
   |------------------
   /if (${MouseLock}) /mouseto ${MouseLocValX}, ${MouseLocValY}
   |------------------
@@ -2365,17 +2768,25 @@ Sub Zoning
 		|-------------------------
 		/call CheckCasting
 		/delay 5 !${Me.Moving}	
-		/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 50].Aggressive}]}) /call DoClearTargets	
+		/if (${XTHaters} || ${HostilesNear}) /call DoClearTargets
+		|-- DoClearTargets drops a corpse off target while it deals with the
+		|-- add, so re-acquire the corpse we came here for before handing off
+		|-- to the loot subs (they all key off ${Target}).
+		/if (!${Target.ID} || !${Target.Type.Equal[Corpse]}) {
+			/squelch /target radius 100 corpse
+			/delay 5 ${Target.ID}
+			/if (${Target.ID} && ${Target.Type.Equal[Corpse]}) /face fast nolook
+		}
 		|--------------------------------------------------------------------------------
-		/if (!${Me.XTarget} && !${Me.Casting.ID} && !${Me.Moving} && ${LootMethod.Equal[TURBOLOOT]}) /call LootMob_Turboloot
-		/if (!${Me.XTarget} && !${Me.Casting.ID} && !${Me.Moving} && ${LootMethod.Equal[DCHUNTER]}) /call LootMob_DC_Hunter
-		/if (!${Me.XTarget} && !${Me.Casting.ID} && !${Me.Moving} && ${LootMethod.Equal[E3]}) /call LootMob_E3
+		/if (!${XTHaters} && !${Me.Casting.ID} && !${Me.Moving} && ${LootMethod.Equal[TURBOLOOT]}) /call LootMob_Turboloot
+		/if (!${XTHaters} && !${Me.Casting.ID} && !${Me.Moving} && ${LootMethod.Equal[DCHUNTER]}) /call LootMob_DC_Hunter
+		/if (!${XTHaters} && !${Me.Casting.ID} && !${Me.Moving} && ${LootMethod.Equal[E3]}) /call LootMob_E3
 		/delay 5
 		|--------------------------------------------------------------------------------
 	}
     /squelch /target clear
 	|-------------------------
-	/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 50].Aggressive}]}) /call DoClearTargets	
+	/if (${XTHaters} || ${HostilesNear}) /call DoClearTargets	
     
 	|-------------------------
 	/if (${Bool[${Spawn[Corpse radius 100]}]}) {
@@ -2398,11 +2809,13 @@ Sub Zoning
 | --------------------------------------------------------------------------------------------
   Sub LootMob_Turboloot
 	/if (${Debugging}) /echo Sub LootMob_Turboloot Entry		
+  /call UpdateHaterCount
+  /call CheckHostilesNear 50
 
 	|---------------------------------------
 	| -- Let TURBOLOOT Looting System handle this !
 	|---------------------------------------
-	/if (!${Me.XTarget} && !${Bool[${Spawn[npc radius 50].Aggressive}]}) {
+	/if (!${XTHaters} && !${HostilesNear}) {
 		/message \at+++ \ayHaving \am[\ag${TurboLooter}\am]\ay loot via \am[\aoTurboLoot\am]\ay.		
 		/message \at+ \aoHiding corpse(s) from myself.
 		/hidecorpse all
@@ -2411,8 +2824,10 @@ Sub Zoning
 		/varset TurboLootPause TRUE
 		/delay 5
 		|---------------------------
-		/while (${TurboLootPause}) {			
-			/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 50].Aggressive}]}) /call DoClearTargets			
+		/while (${TurboLootPause}) {
+			/call UpdateHaterCount
+			/call CheckHostilesNear 50
+			/if (${XTHaters} || ${HostilesNear}) /call DoClearTargets			
 			/doevents
 			/delay 1s
 		}
@@ -2425,7 +2840,7 @@ Sub Zoning
 	| -- Let TURBOLOOT Looting System handle this !
 	|---------------------------------------
 	|--------------------------------------------
-	/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 50].Aggressive}]}) /call DoClearTargets
+	/if (${XTHaters} || ${HostilesNear}) /call DoClearTargets
 	|--------------------------------------------
 	/doevents
 	|-------------------------------------------------------------------------------------
@@ -2439,6 +2854,8 @@ Sub Zoning
 | --------------------------------------------------------------------------------------------
   Sub LootMob_E3
 	/if (${Debugging}) /echo Sub LootMob_E3 Entry
+  /call UpdateHaterCount
+  /call CheckHostilesNear 50
 
 	/if (${Target.ID} && ${Target.Type.Equal[Corpse]}) /face fast nolook
 	/keypress forward
@@ -2452,7 +2869,7 @@ Sub Zoning
 	|---------------------------------------
 	| -- HANDLE CONDITIONALY !
 	|---------------------------------------
-	/if (!${Me.XTarget} && !${Bool[${Spawn[npc radius 50].Aggressive}]}) {
+	/if (!${XTHaters} && !${HostilesNear}) {
 		/message \at+++ \ayLooting - \ag Corpse\ao: \ar[\am${Target.CleanName}\ar] \agID\ao: \ar[\am${Target.ID}\ar].
 		/loot
 		/delay 10
@@ -2467,11 +2884,11 @@ Sub Zoning
 	| -- Let E3 Looting System handle this !
 	|---------------------------------------
 	|--------------------------------------------
-	/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 50].Aggressive}]}) /call DoClearTargets
+	/if (${XTHaters} || ${HostilesNear}) /call DoClearTargets
 	|--------------------------------------------
 	/doevents
 	|-------------------------------------------------------------------------------------
-	/if (!${Me.XTarget} && !${Bool[${Spawn[npc radius 50].Aggressive}]}  && !${Me.Casting.ID} && !${Me.Moving}) /call CheckIfBagsFull
+	/if (!${XTHaters} && !${HostilesNear}  && !${Me.Casting.ID} && !${Me.Moving}) /call CheckIfBagsFull
 	|-------------------------------------------------------------------------------------
 
 	/if (${Debugging}) /echo Sub LootMob_E3 Exit
@@ -2491,6 +2908,9 @@ Sub Zoning
 	/declare NoDropMobID			int		local	0
 	/declare LootArraySub			int		local	0
 
+	/call UpdateHaterCount
+	/call CheckHostilesNear 50
+
 	|------------------------------------------------------------------------------------------------------------
 	|- READ:  LastGankLoot_Member from ini file.
 	|------------------------------------------------------------------------------------------------------------
@@ -2506,7 +2926,7 @@ Sub Zoning
 	|---------------------------------------
 	| -- HANDLE CONDITIONALY !
 	|---------------------------------------
-	/if (!${Me.XTarget} && !${Bool[${Spawn[npc radius 50].Aggressive}]}) {
+	/if (!${XTHaters} && !${HostilesNear}) {
 		/message \at+++ \ayLooting - \ag Corpse\ao: \ar[\am${Target.CleanName}\ar] \agID\ao: \ar[\am${Target.ID}\ar].
 		/loot
 	} else {
@@ -2606,7 +3026,7 @@ Sub Zoning
 			:ByPassNextSlot
 			/doevents
 			|--------------------------------------------
-			/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 50].Aggressive}]}) /call DoClearTargets
+			/if (${XTHaters} || ${HostilesNear}) /call DoClearTargets
 			|--------------------------------------------
 		/next LootSlot
 		|---------------------------------------  FOR1
@@ -2629,13 +3049,13 @@ Sub Zoning
 	|--------------------------------------------------------	
 	
     |--------------------------------------------
-    /if (${Me.XTarget} || ${Bool[${Spawn[npc radius 50].Aggressive}]}) /call DoClearTargets
+    /if (${XTHaters} || ${HostilesNear}) /call DoClearTargets
     |--------------------------------------------
     /doevents
   |-----------------------------------------------------------------
   
   |-------------------------------------------------------------------------------------
-  /if (!${Me.XTarget} && !${Bool[${Spawn[npc radius 50].Aggressive}]}  && !${Me.Casting.ID} && !${Me.Moving}) /call CheckIfBagsFull
+  /if (!${XTHaters} && !${HostilesNear}  && !${Me.Casting.ID} && !${Me.Moving}) /call CheckIfBagsFull
   |-------------------------------------------------------------------------------------
 	
   /if (${Debugging}) /echo Sub LootMob_DC_Hunter Exit
@@ -2758,6 +3178,16 @@ Sub Zoning
 	/message \ao-\ax \ayLooting FLAGGED NODROP ITEMS.
 	/message GankMob_ID=(${GankMob_ID}) | GankMob_Item=(${GankMob_Item}) | SenderName=(${SenderName})
 	/message ==================================================================
+	
+	|-----------------
+	/if (${UseBeep}) {
+		/beep
+		/delay 1
+		/beep
+		/delay 1
+		/beep		
+	}	
+	|-----------------
 	
 	|------------------------------------------------------------------------------------------------------------
 	/if (${LastGankLoot_Member}==0) {
@@ -3173,6 +3603,298 @@ Sub CheckCasting
 
 	/if (${Debugging}) /echo Sub CheckCasting Exit
 /return
+| --------------------------------------------------------------------------------------------
+
+| --------------------------------------------------------------------------------------------
+| SUB: IsFriendly(int chkID)
+| --------------------------------------------------------------------------------------------
+| Returns TRUE (via ${Macro.Return}) if the given spawn ID is something we must
+| NEVER attack: ourself, our own pet, any PC, any mercenary, anything owned by a
+| PC/merc (someone's pet or charmed pet), or any group/raid member or their pet.
+| --------------------------------------------------------------------------------------------
+Sub IsFriendly(int chkID)
+	/declare fIdx int local 0
+
+	/if (!${chkID}) /return FALSE
+	/if (!${Spawn[id ${chkID}].ID}) /return FALSE
+
+	|-- Ourself / our own pet
+	/if (${chkID}==${Me.ID}) /return TRUE
+	/if (${Me.Pet.ID} && ${chkID}==${Me.Pet.ID}) /return TRUE
+
+	|-- Players and mercenaries
+	/if (${Spawn[id ${chkID}].Type.Equal[PC]}) /return TRUE
+	/if (${Spawn[id ${chkID}].Type.Equal[Mercenary]}) /return TRUE
+
+	|-- Anything owned by a player or merc (pets, charmed pets, swarm pets)
+	/if (${Spawn[id ${chkID}].Master.ID}) {
+		/if (${Spawn[id ${chkID}].Master.Type.Equal[PC]}) /return TRUE
+		/if (${Spawn[id ${chkID}].Master.Type.Equal[Mercenary]}) /return TRUE
+	}
+
+	|-- Group members and their pets (explicit, in case .Master is unavailable)
+	/if (${Group.Members}) {
+		/for fIdx 0 to 5
+			/if (${Group.Member[${fIdx}].ID} && ${chkID}==${Group.Member[${fIdx}].ID}) /return TRUE
+			/if (${Group.Member[${fIdx}].Pet.ID} && ${chkID}==${Group.Member[${fIdx}].Pet.ID}) /return TRUE
+		/next fIdx
+	}
+
+	|-- Raid members and their pets
+	/if (${Raid.Members}) {
+		/for fIdx 1 to ${Raid.Members}
+			/if (${Raid.Member[${fIdx}].Spawn.ID} && ${chkID}==${Raid.Member[${fIdx}].Spawn.ID}) /return TRUE
+			/if (${Raid.Member[${fIdx}].Spawn.Pet.ID} && ${chkID}==${Raid.Member[${fIdx}].Spawn.Pet.ID}) /return TRUE
+		/next fIdx
+	}
+
+/return FALSE
+| --------------------------------------------------------------------------------------------
+
+| --------------------------------------------------------------------------------------------
+| SUB: DoBackoff(int badID)
+| --------------------------------------------------------------------------------------------
+| Hard stop: we somehow ended up engaged on a friendly. Kill the swing, call the
+| pet off, stop the assist, blacklist the ID and clear target -- on us AND the bots.
+| --------------------------------------------------------------------------------------------
+Sub DoBackoff(int badID)
+
+	/message \ar*** \ayFRIENDLY TARGET DETECTED \am[\at${Spawn[id ${badID}].CleanName}\am] \ao(\atID ${badID}\ao) \ar- BACKING OFF! ***\ax
+	/popcustom 13 5 FRIENDLY TARGET (${Spawn[id ${badID}].CleanName}) - BACKING OFF!
+	/if (${UseBeep}) /beep
+
+	|-- Stop MY attack first
+	/attack off
+	/squelch /stick off
+	/if (${Navigation.Active}) /squelch /nav stop
+	/if (${Me.Pet.ID}) /pet back off
+
+	|-- Stop the rest of the group / bots
+	/squelch /e3bcg /backoff
+	/squelch /e3bcg /attack off
+	/squelch /e3bcg /pet back off
+	/backoff
+
+	|-- Blacklist so we don't immediately re-acquire it
+	/varset LastFriendlyID ${badID}
+	/varset FriendlyBackoffTimer 30
+	/varset RV_InvalidTargetID ${badID}
+	/if (${myTargetID}==${badID}) /varset myTargetID 0
+	/if (${RV_MyTargetID}==${badID}) /varset RV_MyTargetID 0
+
+	/squelch /target clear
+	/delay 1s
+	/varset FriendlyAbort TRUE
+
+/return
+| --------------------------------------------------------------------------------------------
+
+| --------------------------------------------------------------------------------------------
+| SUB: SafeguardTarget
+| --------------------------------------------------------------------------------------------
+| Validate whatever is on target RIGHT NOW. Sets ${FriendlyAbort} TRUE and backs
+| off if the current target is a friendly. Call this before ANY /attack on.
+| --------------------------------------------------------------------------------------------
+Sub SafeguardTarget
+	/varset FriendlyAbort FALSE
+	/if (!${Target.ID}) /return
+	/if (${Target.Type.Equal[Corpse]}) /return
+
+	|-- Already backed off from this one: just drop it quietly instead of
+	|-- running the whole backoff sequence again. Repeat full backoffs kept
+	|-- re-arming the cool-off timer, which starved the loot pass.
+	/if (${Target.ID}==${LastFriendlyID}) {
+		/if (${Me.Combat}) /attack off
+		/squelch /target clear
+		/varset FriendlyAbort TRUE
+		/return
+	}
+
+	/call IsFriendly ${Target.ID}
+	/if (${Macro.Return}) {
+		/call DoBackoff ${Target.ID}
+		/return
+	}
+
+	|-- Belt and braces: a non-aggressive PET on target while we are swinging is
+	|-- the classic "mob died, rolled onto a group member's pet" case.
+	/if (${Target.Type.Equal[Pet]} && !${Target.Aggressive}) {
+		/call DoBackoff ${Target.ID}
+		/return
+	}
+/return
+| --------------------------------------------------------------------------------------------
+
+| --------------------------------------------------------------------------------------------
+| SUB: ClearCorpseTarget
+| --------------------------------------------------------------------------------------------
+| Drops a CORPSE off ${Target} once the fight is actually over.
+|
+| Why this exists: when the last mob dies the client very often leaves its
+| corpse on target (and Sub CombatSub deliberately targets one). A corpse
+| sitting on target -- and/or in the xtarget window -- is what kept the macro
+| from ever getting to / finishing the CheckForCorpses pass:
+|   * SafeguardTarget returns immediately on a corpse, so none of the normal
+|     "bad target" machinery ever cleaned it up.
+|   * DoClearTargets counted that corpse as "still fighting" and looped.
+|   * The pull loop kept trying to work a target that can never die.
+|
+| SAFETY: this NEVER clears a live mob. It bails out unless the current target
+| really is a corpse, and it refuses to touch anything while a REAL hater is
+| still on the xtarget window (${XTHaters}) -- so it cannot strip your target
+| mid-fight or during an add.
+|
+| Returns TRUE if it actually cleared something.
+| --------------------------------------------------------------------------------------------
+Sub ClearCorpseTarget
+	/declare cTries		int local 0
+	/declare cDeadID	int local 0
+
+	|-- Nothing on target: nothing to do.
+	/if (!${Target.ID}) /return FALSE
+
+	|-- Only ever act on a corpse. (.Equal is a clean TRUE/FALSE -- .Find can
+	|-- come back NULL, which is nasty to negate inside an /if.)
+	/if (!${Target.Type.Equal[Corpse]}) /return FALSE
+
+	|-- Still something REAL to fight? Leave the client alone -- combat is not
+	|-- over yet and CheckForCorpses handles live aggro itself.
+	/call UpdateHaterCount
+	/if (${XTHaters}) /return FALSE
+
+	/varset cDeadID ${Target.ID}
+	/if (${Debugging}) /echo Sub ClearCorpseTarget: dropping corpse ${cDeadID} (${Target.CleanName}) off target.
+
+	|-- Don't yank the target out from under a spell that is in flight.
+	/if (${Me.Casting.ID}) /delay 2s !${Me.Casting.ID}
+
+	|-- /target clear gets swallowed now and then (zoning, loot window opening,
+	|-- mid-cast). Verify it actually took instead of assuming.
+	/for cTries 1 to 5
+		/squelch /target clear
+		/delay 5 !${Target.ID}
+		/if (!${Target.ID}) /break
+		/if (!${Target.Type.Equal[Corpse]}) /break
+	/next cTries
+
+	|-- Stop the pull logic from chasing a target that can never die.
+	/if (${cDeadID} && ${myTargetID}==${cDeadID}) /varset myTargetID 0
+	/if (${cDeadID} && ${RV_MyTargetID}==${cDeadID}) /varset RV_MyTargetID 0
+
+	|-- Corpses can also linger in the xtarget window; refresh the hater count
+	|-- so the caller's "is combat over?" test sees the truth.
+	/call UpdateHaterCount
+
+	/if (${Target.ID} && ${Target.Type.Equal[Corpse]}) {
+		/if (${Debugging}) /echo Sub ClearCorpseTarget: corpse ${cDeadID} would NOT clear off target.
+		/return FALSE
+	}
+
+/return TRUE
+| --------------------------------------------------------------------------------------------
+
+| --------------------------------------------------------------------------------------------
+| SUB: CheckHostilesNear(int hRadius)
+| --------------------------------------------------------------------------------------------
+| Sets ${HostilesNear} TRUE only if a REAL hostile npc is aggressive nearby.
+|
+| ${Bool[${Spawn[npc radius NN].Aggressive}]} tests only the FIRST npc the
+| search returns, and on most builds the "npc" search includes player pets --
+| so a group member's pet that is busy fighting reads as "aggressive npc
+| nearby" and blocks every loot gate. That is why corpses were being skipped.
+| --------------------------------------------------------------------------------------------
+Sub CheckHostilesNear(int hRadius)
+	/declare nIdx  int local 0
+	/declare nMax  int local 0
+	/declare nID   int local 0
+
+	/varset HostilesNear FALSE
+	/if (!${hRadius}) /varset hRadius 35
+
+	/varset nMax ${SpawnCount[npc radius ${hRadius}]}
+	/if (!${nMax}) /return FALSE
+	/if (${nMax}>15) /varset nMax 15
+
+	/for nIdx 1 to ${nMax}
+		/varset nID ${NearestSpawn[${nIdx},npc radius ${hRadius}].ID}
+		/if (!${nID}) /continue
+		/if (${Spawn[id ${nID}].Type.Equal[Corpse]}) /continue
+		/if (!${Spawn[id ${nID}].Aggressive}) /continue
+		/call IsFriendly ${nID}
+		/if (${Macro.Return}) /continue
+		/varset HostilesNear TRUE
+		/return TRUE
+	/next nIdx
+
+/return FALSE
+| --------------------------------------------------------------------------------------------
+
+| --------------------------------------------------------------------------------------------
+| SUB: UpdateHaterCount
+| --------------------------------------------------------------------------------------------
+| Sets ${XTHaters} to the number of REAL enemies on the extended target window.
+|
+| ${Me.XTarget} counts EVERY populated xtarget slot -- including Group Member,
+| Group Pet, My Pet Target and Raid Assist slots. Those slots stay populated
+| while a group member or their pet is in combat, so gating looting on
+| !${Me.XTarget} means a friendly sitting in the window blocks looting forever.
+| Use ${XTHaters} for "am I still in a fight?" decisions around looting.
+| --------------------------------------------------------------------------------------------
+Sub UpdateHaterCount
+	/declare hIdx int local 0
+
+	/varset XTHaters 0
+	/if (!${Me.XTarget}) /return 0
+
+	/for hIdx 1 to ${Me.XTargetSlots}
+		/if (!${Me.XTarget[${hIdx}].ID}) /continue
+		/if (${Spawn[id ${Me.XTarget[${hIdx}].ID}].Type.Equal[Corpse]}) /continue
+		/if (!${Me.XTarget[${hIdx}].TargetType.Find[Hater]} && !${Spawn[id ${Me.XTarget[${hIdx}].ID}].Type.Equal[NPC]}) /continue
+		/call IsFriendly ${Me.XTarget[${hIdx}].ID}
+		/if (${Macro.Return}) /continue
+		/varcalc XTHaters ${XTHaters}+1
+	/next hIdx
+
+/return ${XTHaters}
+| --------------------------------------------------------------------------------------------
+
+| --------------------------------------------------------------------------------------------
+| SUB: GetHaterID
+| --------------------------------------------------------------------------------------------
+| Returns the spawn ID of the first REAL enemy on the extended target window and
+| stores it in ${SafeXTID}.
+|
+| NOTE: ${Me.XTarget} with no index returns a COUNT, not an ID. Using it as an ID
+| (/target id ${Me.XTarget}) targets whatever spawn happens to own that low ID --
+| very often a group member or a group member's pet. Always use this sub instead.
+| --------------------------------------------------------------------------------------------
+Sub GetHaterID
+	/declare xIdx 		int local 0
+	/declare xFallback	int local 0
+
+	/varset SafeXTID 0
+	/if (!${Me.XTarget}) /return 0
+
+	/for xIdx 1 to ${Me.XTargetSlots}
+		/if (!${Me.XTarget[${xIdx}].ID}) /continue
+		/if (${Me.XTarget[${xIdx}].ID}==${LastFriendlyID}) /continue
+		/if (${Spawn[id ${Me.XTarget[${xIdx}].ID}].Type.Equal[Corpse]}) /continue
+
+		|-- Never accept a friendly, no matter which slot type it sits in
+		/call IsFriendly ${Me.XTarget[${xIdx}].ID}
+		/if (${Macro.Return}) /continue
+
+		|-- Prefer true aggro slots ("Auto Hater"); anything else (Group Member,
+		|-- Group Pet, My Pet Target, Raid Assist, ...) is only a fallback.
+		/if (${Me.XTarget[${xIdx}].TargetType.Find[Hater]}) {
+			/varset SafeXTID ${Me.XTarget[${xIdx}].ID}
+			/return ${SafeXTID}
+		}
+		/if (!${xFallback} && ${Spawn[id ${Me.XTarget[${xIdx}].ID}].Type.Equal[NPC]}) /varset xFallback ${Me.XTarget[${xIdx}].ID}
+	/next xIdx
+
+	/varset SafeXTID ${xFallback}
+/return ${SafeXTID}
 | --------------------------------------------------------------------------------------------
 
 | --------------------------------------------------------------------------------------------
