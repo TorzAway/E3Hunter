@@ -391,6 +391,7 @@ Sub Declares
 	
 	|------------------------------------------------------------ 
 	/declare InAGroup 			bool   	outer 0 FALSE
+	/if (${Group.Members}>0) /varset InAGroup TRUE
 	/declare E3Detected			string 	outer NULL
 	|------------------------------------------------------------   
 	|==================== DO NOT ALTER THESE VALUES ====================
