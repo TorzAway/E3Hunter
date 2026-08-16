@@ -1,6 +1,54 @@
 |****************************************************************************************************************
 e3Hunter.mac - by Kroaking
-Last Updated: August 15th, 2026 - 10:25:00 AM
+Last Updated: August 15th, 2026 - 11:35:00 PM
+
+v1.6.2
+- CLOSEST-MOB FIX (all three hunt methods) - combat kept opening on the WRONG
+  mob. While we are travelling -- out to a LOC step, or out to a mob we picked
+  to pull -- we very often pick up (or get handed) an aggressive mob that is
+  still way out ahead of us, or an add walks onto us while the intended target
+  is 30+ away. Combat then started on THAT mob: DoClearTargets sees "aggressive
+  npc on target", its Target Distance Stick Check (target further than 20) navs
+  the WHOLE GROUP out to it, and we blow straight past the spot we just walked
+  to -- pulling the next camp early and leaving the mob that is actually on us
+  unhandled.
+    * New Sub TargetNearestAggro(int aRadius, bool aClearIfNone): stops any
+      lingering nav, waits out a spell in flight, then walks the npc list
+      nearest-first and takes the first REAL aggro mob inside the radius, so
+      the combat cycle always begins on the closest mob.
+      - It NEVER trades down: if what is already on target is a live NPC that
+        is closer than the mob it found, the existing target is kept. It can
+        therefore never pull us further out than we already were.
+      - aClearIfNone TRUE (LOC steps): nothing valid in range means the target
+        is dropped outright -- a far-off mob left on ${Target} at a step is
+        exactly what caused the over-run.
+      - aClearIfNone FALSE (pull methods / camp): nothing valid in range means
+        we keep the mob we deliberately navved out to pull, since a pull target
+        is usually not aggro yet.
+      - Skips corpses, non-aggressive spawns, un-targetable spawns, the
+        blacklisted ${LastFriendlyID}, and anything Sub IsFriendly flags (PCs,
+        mercs, group/raid members and every flavour of pet). The result goes
+        through SafeguardTarget and is verified to have actually taken before
+        we commit, so it obeys the same friendly-fire rules as the rest of
+        combat. On success it sets ${myTargetID} and issues
+        /ClearTarget usemytarget so the bots assist the same mob.
+    * Wired into ALL THREE hunt methods:
+      - LOC: LocPullStepMove, on arrival at each step, immediately before the
+        DoClearTargets combat gate (aClearIfNone TRUE). That gate now also
+        fires on ${NearestAggroID}.
+      - MOB: DoSinglePull_Name, after the NavToMobID travel loop and before
+        CombatSub (aClearIfNone FALSE). ${RV_MyTargetID} / ${RV_MyTargetName} /
+        ${RV_MyTargetDead} / ${RV_HasTarget} are kept in step with the swap so
+        CombatSub and ResetSub track the mob we are actually fighting.
+      - ANY: DoSinglePull_Any, both at the end of the :navto travel chain
+        (before the stick / attack block) and in the "we already have an
+        xtarget" branch that calls DoClearTargets (aClearIfNone FALSE).
+      - Sub ReturnToCamp also re-acquires the closest aggro mob once we are
+        back on the camp spot, in case something followed us in.
+    * New outers: ${NearestAggroID} (ID picked on arrival, 0 = nothing swapped
+      to) and ${ArrivalAggroRadius} (default 35, matching the existing
+      35-radius aggro gates). Lower ArrivalAggroRadius to 25 if the group still
+      drifts off a step or a camp, raise it to 40 to engage sooner.
 
 v1.6.1
 - LOOT FIX (round 4) - "combat is over, nothing left to kill, corpse still on
@@ -165,8 +213,8 @@ Sub Main
 	/declare runcounter 		int 		outer	0
 	/declare notkillable		int 		outer	0
 	/declare Announce			bool		outer	FALSE
-	/declare version			string		outer	1.6.1
-	/declare LastUpdated		string		outer	"Last Updated: August 15th, 2026 - 10:25:00 AM"
+	/declare version			string		outer	1.6.2
+	/declare LastUpdated		string		outer	"Last Updated: August 15th, 2026 - 11:35:00 PM"
 
 	/message ==================================================================
  	/call Declares
@@ -542,6 +590,17 @@ Sub Declares
 	/declare LastFriendlyID			int		outer	0
 	/declare SafeXTID				int		outer	0
 	/declare FriendlyBackoffTimer	timer	outer	0
+	|------------------------------------------------------------
+
+	|------------------------------------------------------------
+	|-- ARRIVAL / PULL TARGETING (see Sub TargetNearestAggro)
+	|-- NearestAggroID     : ID of the closest REAL aggro mob found on arrival.
+	|-- ArrivalAggroRadius : how far out we accept a mob as "here". Lower it
+	|--                     (25) if the group still over-runs a step or a pull,
+	|--                     raise it (40) to engage sooner.
+	|------------------------------------------------------------
+	/declare NearestAggroID			int		outer	0
+	/declare ArrivalAggroRadius		int		outer	35
 	|------------------------------------------------------------
 
 	|------------------------------------------------------------
@@ -1121,7 +1180,11 @@ Sub DoSinglePull_Any(string Enemy)
 		/delay 5
 		/goto :navto
 	} else /if (${Me.XTarget}) {
-		/if (${Navigation.Active}) /nav stop	
+		/if (${Navigation.Active}) /nav stop
+		|-- Something is already on us: open on the CLOSEST one, not on whatever
+		|-- we happened to be navving toward (that mob can be 30+ out and would
+		|-- drag the group off camp).
+		/call TargetNearestAggro ${ArrivalAggroRadius} FALSE
 		/call DoClearTargets
 	} else /if (!${Target.ID} || ((${Target.ID} != ${myTargetID}) && (${Target.ID} != ${Me.ID}) && (${myTargetID} != 0) && !${Me.XTarget})) {
 		/target id ${myTargetID}
@@ -1129,7 +1192,16 @@ Sub DoSinglePull_Any(string Enemy)
 	}
 	|-----------------------
 	/delay 5
-	|----------------------------------------------------------------------------------------------------
+	|----------------------------------------------------------------------------------------------
+	|-- WE ARE AT THE PULL TARGET NOW.
+	|-- If anything aggro is closer than the mob we walked out for, engage THAT
+	|-- instead -- otherwise combat opens on the far mob and the whole group
+	|-- navs past everything sitting on top of us. FALSE = if nothing aggro is
+	|-- in range, keep the pull target we deliberately came here for.
+	|----------------------------------------------------------------------------------------------
+	/call TargetNearestAggro ${ArrivalAggroRadius} FALSE
+	/delay 3
+	|----------------------------------------------------------------------------------------------
 	/docommand ${If[${PullWithRange}>30,/stop,/stick moveback uw 10]}
 	|-- Validate before swinging: never open on a PC, merc, pet or group member.
 	/call SafeguardTarget
@@ -1536,9 +1608,27 @@ Sub DoSinglePull_Name(string Enemy)
 	|----------------------------------------------------------
 	
 				
-	|----------------------------------------------	
+	|----------------------------------------------------------------------------------------------
+	|-- WE ARE AT THE HUNT-LIST MOB NOW.
+	|-- Anything aggro that is CLOSER than the named mob we walked out for gets
+	|-- engaged first -- otherwise CombatSub opens on the far mob and the group
+	|-- runs right past the add that is already chewing on us. FALSE = keep the
+	|-- hunt-list mob if nothing aggro is in range. Keep RV_* in step with the
+	|-- swap so CombatSub / ResetSub track the mob we are actually fighting.
+	|----------------------------------------------------------------------------------------------
+	/call TargetNearestAggro ${ArrivalAggroRadius} FALSE
+	/if (${NearestAggroID}) {
+		/varset RV_MyTargetID ${NearestAggroID}
+		/varset RV_MyTargetName ${Spawn[id ${NearestAggroID}].CleanName}
+		/varset RV_MyTargetDead 0
+		/varset RV_HasTarget 1
+	}
+	/delay 3
+	|----------------------------------------------------------------------------------------------
+
+	|----------------------------------------------
 	/if (${RV_HasTarget}) /call CombatSub
-	|------------------- Add Logic -----------------| 
+	|------------------- Add Logic -----------------|
 	/call CheckAggro
 	/call CheckForAdds
 	|------------------- Add Logic -----------------| 
@@ -1676,6 +1766,7 @@ Sub DoSinglePull_Name(string Enemy)
           /message \ar Mob NOT at Full Health, (${Int[${Target.PctHPs}]}) picking another...\ax
           /varset RV_InvalidTargetID ${Target.ID}
           /call ResetSub
+		  /squelch /target clear
           /goto :Acquire
         }
 		
@@ -1683,6 +1774,7 @@ Sub DoSinglePull_Name(string Enemy)
           /message \ar Mob is BELOW Min Z Range, (${Int[${Target.Z}]}) picking another...\ax
           /varset RV_InvalidTargetID ${Target.ID}
           /call ResetSub
+		  /squelch /target clear
           /goto :Acquire
         }
 		
@@ -1690,13 +1782,14 @@ Sub DoSinglePull_Name(string Enemy)
           /message \ar Mob is ABOVE Max Z Range, (${Int[${Target.Z}]}) picking another...\ax
           /varset RV_InvalidTargetID ${Target.ID}
           /call ResetSub
+		  /squelch /target clear
           /goto :Acquire
         }
 		
-        /if (${Target.ID}==${Me.ID}) {		
-		  /call CheckCasting
+        /if (${Target.ID}==${Me.ID}) {				  
           /message \ar You have yourself targeted...\ax
           /varset RV_InvalidTargetID ${Target.ID}
+		  /call CheckCasting
           /call ResetSub
           /squelch /target clear
           /goto :Acquire
@@ -2094,9 +2187,22 @@ Sub LocPullStepMove(string LocPull_Step)
 			}
 			|-----------------------------------------------------------------------------------------------------------------------------
 			|---------------------------------------------------------------
+			|-- WE ARE AT THE STEP NOW.
+			|-- Whatever we may have picked up on the way in (a mob further
+			|-- down the path, an add that aggroed at range) must NOT be what
+			|-- we open on -- DoClearTargets would nav the whole group out to
+			|-- it and we would over-run this step. Re-acquire the CLOSEST
+			|-- real aggro mob first, then run the normal combat cycle.
+			|-- TRUE = a mob that is NOT at this step gets dropped outright.
+			|---------------------------------------------------------------
+			/call TargetNearestAggro ${ArrivalAggroRadius} TRUE
+			/delay 3
+			|---------------------------------------------------------------
+
+			|---------------------------------------------------------------
 			| Use the DoClearTargets for LocPullStepMove system instead, of COMBAT
 			|---------------------------------------------------------------
-			/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]}) /call DoClearTargets
+			/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]} || ${NearestAggroID}) /call DoClearTargets
 			/doevents
 			/delay 10
 		}
@@ -2173,7 +2279,16 @@ Sub ReturnToCamp
 	|--------------
 	/call GroupWait
 	|--------------
-	
+
+	|----------------------------------------------------------------------
+	|-- BACK AT CAMP: if anything followed us in, open on the CLOSEST one
+	|-- rather than on whatever we were still holding from out on the path.
+	|-- FALSE = don't clear a valid target if nothing aggro is in range.
+	|----------------------------------------------------------------------
+	/call TargetNearestAggro ${ArrivalAggroRadius} FALSE
+	/if (${NearestAggroID}) /call DoClearTargets
+	|----------------------------------------------------------------------
+
 	|------------------
 	/if (${ReclaimDC}) /call ReclaimAltDC
 	|------------------
@@ -2986,7 +3101,7 @@ Sub Zoning
 			|--------------------------------------------------------			
 			/if (${Cursor.ID}) {
 				|--- DIAMOND COIN LOOT
-				/if (${Cursor.Name.Equal[Diamond Coin]}) {
+				/if (${Cursor.Name.Equal[Diamond Coin]} || ${Cursor.Name.Equal[Lucky Coin]} || ${Cursor.Name.Equal[A Lucky Ticket]}) {
 					/message \at+\ax \agKeeping a\ax \ay(\atDiamond Coin\ay) \ag worth \ay(\at${CursorItemValueInPlat}\ay)\ag platinum ... WOOT!\ax
 					/autoinventory 
 					/delay 5 !${Cursor.ID}
@@ -3324,11 +3439,15 @@ Sub Zoning
 | SUB: ResetSub
 | --------------------------------------------------------------------------------------------
   Sub ResetSub
+  
   |--/keypress esc
   |--/keypress esc
   |--/keypress esc
-  |--/keypress esc
-
+  /keypress esc
+  /backoff
+  /call CheckCasting
+  /squelch /target clear
+	
   /varset RV_HasTarget 0
   /varset RV_TargetDead 0
   /varset RV_Fighting 0
@@ -3661,7 +3780,7 @@ Sub DoBackoff(int badID)
 
 	/message \ar*** \ayFRIENDLY TARGET DETECTED \am[\at${Spawn[id ${badID}].CleanName}\am] \ao(\atID ${badID}\ao) \ar- BACKING OFF! ***\ax
 	/popcustom 13 5 FRIENDLY TARGET (${Spawn[id ${badID}].CleanName}) - BACKING OFF!
-	/if (${UseBeep}) /beep
+	|--/if (${UseBeep}) /beep
 
 	|-- Stop MY attack first
 	/attack off
@@ -3827,6 +3946,143 @@ Sub CheckHostilesNear(int hRadius)
 	/next nIdx
 
 /return FALSE
+| --------------------------------------------------------------------------------------------
+
+| --------------------------------------------------------------------------------------------
+| SUB: TargetNearestAggro(int aRadius, bool aClearIfNone)
+| --------------------------------------------------------------------------------------------
+| Call this the moment we ARRIVE somewhere -- a LOC step, or the end of a nav
+| out to a pull target -- BEFORE combat starts.
+|
+| WHY: while we are travelling we very often pick up (or get handed) an
+| aggressive mob that is still way out ahead of us -- a mob that belongs to the
+| NEXT step, or an add that aggroed at range. Combat then opens on THAT mob:
+| DoClearTargets sees "aggressive npc on target", its Target Distance Stick
+| Check (target further than 20) navs the whole group out to it, and we blow
+| straight past the spot we just walked to and pull the next camp early.
+|
+| This fixes the starting condition instead of the symptom: on arrival we
+| re-acquire the CLOSEST real aggro mob inside ${aRadius}, so we always open on
+| what is actually HERE.
+|
+| aRadius       : search radius. 0 = use ${ArrivalAggroRadius}.
+| aClearIfNone  : TRUE  -> nothing valid in range means CLEAR target (use at a
+|                          LOC/camp step: a far-off mob left on target here is
+|                          exactly what makes us over-run).
+|                 FALSE -> nothing valid in range means KEEP whatever we have
+|                          (use on pull methods: the mob we deliberately
+|                          navved out to is usually not aggro yet, and we must
+|                          not throw that pull away).
+|
+| We only ever swap to a mob that is CLOSER than what is already on target, so
+| this can never pull us further out than we already were.
+|
+| SAFETY: skips corpses, non-aggressive spawns, un-targetable spawns, the
+| blacklisted ${LastFriendlyID}, and anything IsFriendly flags (PCs, mercs,
+| group/raid members and every flavour of pet). Runs SafeguardTarget on the
+| result before committing, exactly like the rest of the combat code.
+|
+| Sets and returns ${NearestAggroID} (0 = nothing swapped to).
+| --------------------------------------------------------------------------------------------
+Sub TargetNearestAggro(int aRadius, bool aClearIfNone)
+	/declare aIdx	int local 0
+	/declare aMax	int local 0
+	/declare aID	int local 0
+
+	/varset NearestAggroID 0
+	/if (!${aRadius}) /varset aRadius ${ArrivalAggroRadius}
+	/if (!${aRadius}) /varset aRadius 35
+
+	|-- We are AT the destination: make sure no leftover nav keeps dragging us.
+	/if (${Navigation.Active}) /squelch /nav stop
+	/delay 2
+
+	|-- Don't rip the target out from under a spell that is in flight.
+	/if (${Me.Casting.ID}) /delay 2s !${Me.Casting.ID}
+
+	|----------------------------------------------------------------------
+	|-- Walk the npc list nearest-first and take the first REAL aggro mob.
+	|----------------------------------------------------------------------
+	/varset aMax ${SpawnCount[npc radius ${aRadius}]}
+	/if (${aMax}>25) /varset aMax 25
+
+	/for aIdx 1 to ${aMax}
+		/varset aID ${NearestSpawn[${aIdx},npc radius ${aRadius}].ID}
+		/if (!${aID}) /continue
+		/if (${aID}==${LastFriendlyID}) /continue
+		/if (${Spawn[id ${aID}].Type.Equal[Corpse]}) /continue
+		/if (!${Spawn[id ${aID}].Targetable}) /continue
+		/if (!${Spawn[id ${aID}].Aggressive}) /continue
+		/call IsFriendly ${aID}
+		/if (${Macro.Return}) /continue
+		/varset NearestAggroID ${aID}
+		/break
+	/next aIdx
+	|----------------------------------------------------------------------
+
+	|----------------------------------------------------------------------
+	|-- Nothing valid within range.
+	|----------------------------------------------------------------------
+	/if (!${NearestAggroID}) {
+		/if (${aClearIfNone} && ${Target.ID} && !${Target.Type.Equal[Corpse]}) {
+			/message \aoArrived: \am[\at${Target.CleanName}\am]\ao is not at this location \ao(\at${Target.Distance}\ao), dropping target.\ax
+			/squelch /target clear
+			/delay 3
+			/if (${myTargetID}) /varset myTargetID 0
+		}
+		/return 0
+	}
+	|----------------------------------------------------------------------
+
+	|-- Already sat on the right mob: nothing to do.
+	/if (${Target.ID}==${NearestAggroID}) {
+		/varset myTargetID ${NearestAggroID}
+		/return ${NearestAggroID}
+	}
+
+	|----------------------------------------------------------------------
+	|-- Never trade DOWN: if what we already hold is a live NPC that is
+	|-- closer than the mob we just found, keep it.
+	|----------------------------------------------------------------------
+	/if (${Target.ID} && ${Target.Type.Equal[NPC]} && !${Target.Type.Equal[Corpse]}) {
+		/if (${Target.Distance}<=${Spawn[id ${NearestAggroID}].Distance}) {
+			/varset NearestAggroID 0
+			/return 0
+		}
+	}
+	|----------------------------------------------------------------------
+
+	|----------------------------------------------------------------------
+	|-- Swap onto the closest mob.
+	|----------------------------------------------------------------------
+	/if (${Target.ID}) {
+		/squelch /target clear
+		/delay 3
+	}
+	/squelch /target id ${NearestAggroID}
+	/delay 1s ${Target.ID}==${NearestAggroID}
+
+	/call SafeguardTarget
+	/if (${FriendlyAbort}) {
+		/varset NearestAggroID 0
+		/varset myTargetID 0
+		/return 0
+	}
+
+	|-- Verify the target actually took before we tell the bots to assist.
+	/if (${Target.ID}!=${NearestAggroID}) {
+		/if (${Debugging}) /echo Sub TargetNearestAggro: could not target ${NearestAggroID}.
+		/varset NearestAggroID 0
+		/return 0
+	}
+
+	/varset myTargetID ${NearestAggroID}
+	/message \agEngaging \aoCLOSEST\ag mob \aoID: \am[\at${Target.ID}\am] \aoName: \am[\at${Target.CleanName}\am] \aoDist: \am[\at${Target.Distance}\am]\ax
+	/squelch /ClearTarget usemytarget
+	/delay 3
+	|----------------------------------------------------------------------
+
+/return ${NearestAggroID}
 | --------------------------------------------------------------------------------------------
 
 | --------------------------------------------------------------------------------------------
