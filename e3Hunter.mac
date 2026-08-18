@@ -1798,7 +1798,8 @@ Sub DoSinglePull_Name(string Enemy)
         /if (${Target.Type.Equal[PC]}) {
           /message \ar You have a PC targeted...\ax
           /varset RV_InvalidTargetID ${Target.ID}
-          /call ResetSub
+          /call CheckCasting
+		  /call ResetSub
           /squelch /target clear
           /goto :Acquire
         }
@@ -1806,6 +1807,7 @@ Sub DoSinglePull_Name(string Enemy)
         /if (${Select[${Target.ID},${Group.Member[0].Pet.ID},${Group.Member[1].Pet.ID},${Group.Member[2].Pet.ID},${Group.Member[3].Pet.ID},${Group.Member[4].Pet.ID},${Group.Member[5].Pet.ID}]}) {
           /message \ar You have a group member's pet targeted...\ax
           /varset RV_InvalidTargetID ${Target.ID}
+		  /call CheckCasting
           /call ResetSub
           /squelch /target clear
           /goto :Acquire
@@ -3440,11 +3442,11 @@ Sub Zoning
 | --------------------------------------------------------------------------------------------
   Sub ResetSub
   
-  |--/keypress esc
-  |--/keypress esc
-  |--/keypress esc
   /keypress esc
-  /backoff
+  /keypress esc
+  /keypress esc
+  /keypress esc
+  /squelch /backoff
   /call CheckCasting
   /squelch /target clear
 	
@@ -3709,11 +3711,12 @@ Sub CheckCasting
 	/if (${Debugging}) /echo Sub CheckCasting Entry
 
 	|-------------------------
-	:CheckCastingNow
 	/if (${Me.Casting.ID}) {
+		/if (${Me.Casting.ID}) /message \ayCurrently casting \am(\at${Me.Casting.Name}\am)\ay.
+		:CheckCastingNow	
 		/message \ag-- Waiting to stop casting.
 		/delay 1s !${Me.Casting.ID}
-		/goto :CheckCastingNow
+		/if (${Me.Casting.ID}) /goto :CheckCastingNow
 		/message \ag-- I am done casting.
 		/delay 1s
 		/if (${Target.ID} && (!${Me.XTarget} || !${Bool[${Spawn[npc radius 35].Aggressive}]})) /squelch /target clear
