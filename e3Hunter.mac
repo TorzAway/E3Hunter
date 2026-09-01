@@ -1,6 +1,75 @@
 |****************************************************************************************************************
 e3Hunter.mac - by Kroaking
-Last Updated: August 15th, 2026 - 11:35:00 PM
+Last Updated: August 19th, 2026 - 11:35:00 PM
+
+v1.6.3
+- EN-ROUTE ADD FIX (ALL FOUR TRAVEL LOOPS) - when something jumped us on the way
+  out, we killed it and then finished the trip with NO target on what we were
+  travelling to and NO word about what we were doing. Reported against the MOB
+  method, but the same hole existed in every travel loop, so all of them are
+  fixed together.
+  Why it happened: each aggro branch stops nav, hands the fight to
+  DoClearTargets, and then falls through to
+  "/if (${Me.Combat} && !${Me.XTarget} && ...) /squelch /target clear" -- which
+  wipes the target. The only thing left in the loop was re-issuing the nav
+  command, so nothing put the original subject back on target and nothing said
+  we were carrying on. The arrival call to TargetNearestAggro does not cover
+  this: it does not run until AFTER the whole travel loop has finished, so the
+  entire remainder of the walk was silent and untargeted.
+    * New Sub ResumeAfterRouteAdd(int MobID, string MobName, string DestDesc):
+      one shared "we got jumped, now carry on" handler for every travel loop.
+      - Returns 0 (ask again next pass) while ${XTHaters}, an aggressive npc
+        inside 35, or ${Me.Combat} say the fight is not actually over. It tests
+        ${XTHaters} rather than the raw ${Me.XTarget} count on purpose -- the
+        corpse of the add we just killed sits in the xtarget window and would
+        otherwise keep this sub reporting "still fighting" forever, so the
+        announce would never fire.
+      - MobID > 0 (we were travelling to a MOB): re-targets it and announces ID
+        / name / distance. Mid-walk the mob is usually still outside targeting
+        range, which is normal, so there is a "(too far to target yet)" variant
+        of the same message and we keep walking either way.
+      - MobID = 0 (we were travelling to a LOCATION): announces that travel is
+        resuming to those coordinates. There is nothing to re-target, and
+        TargetNearestAggro still decides what we open on when we arrive.
+      - If the mob died or despawned while we were busy with the add, it says so
+        BY NAME instead. That is why the name is cached BEFORE the fight -- once
+        the spawn is gone ${Spawn[id <id>].CleanName} returns NULL and the
+        message would be blank.
+      - Resyncs ${myTargetID} (what HuntMethod ANY drives off) and the
+        ${RV_MyTargetID} / ${RV_MyTargetName} / ${RV_MyTargetDead} /
+        ${RV_HasTarget} set (what CombatSub / ResetSub read in HuntMethod MOB),
+        both guarded by ${Defined[]}, so the bookkeeping matches the mob we are
+        actually walking back out to -- exactly like the TargetNearestAggro
+        arrival swap does.
+    * Every travel loop now carries a ${RouteAggroHit} local, set TRUE the
+      instant an aggro branch fires (at the "---> GOT AGGRO ON ROUTE <---"
+      popup), and calls ResumeAfterRouteAdd immediately after the post-combat
+      target clear. The flag is only dropped once that sub reports the
+      interruption resolved, so a long or multi-add fight keeps asking each pass
+      instead of announcing early:
+      - MOB: Sub NavToMobID, both branches. Subject is its own ${MobID} param.
+      - LOC: Sub NavToLoc2, both branches (used by LocPullStepMove for every
+        step and by ReturnToCamp for the trip home). Subject is 0 = a location,
+        so we announce "resuming travel to <loc>" and walk on.
+      - ANY: Sub NavToLoc2 as well, but DoSinglePull_Any navs to a SNAPSHOT LOC
+        of its pull target rather than to the mob's ID, so the travel loop had
+        no way to know what we walked out for. New outer ${RouteResumeMobID}
+        carries it: DoSinglePull_Any sets it to ${myTargetID} immediately before
+        the nav and zeroes it immediately after, and LocPullStepMove /
+        ReturnToCamp set it to 0 before theirs, so a stale ID can never make a
+        later trip announce the wrong mob. NavToLoc2 snapshots it into a local
+        on entry, since the outer can be re-pointed while we are still walking.
+      - EVENTS: Sub WaitNav (the reposition loop behind Cannot_See / Cant_Hit /
+        Too_Far), both branches. Subject is the mob it is closing on.
+    * MACRO-KILLER FIXED in the same pass: both aggro branches of Sub WaitNav
+      called "/call DoSingleMob" -- a sub that does not exist anywhere in this
+      macro. Any add taken during a Cannot_See / Cant_Hit / Too_Far reposition
+      ended the macro outright with a "sub not found" error. They now hand off
+      to Group2Me / DoClearTargets / UpdateHaterCount / CheckHostilesNear /
+      ClearCorpseTarget / CheckForCorpses like every other travel loop.
+    * Safe against DoClearTargets re-engaging the far mob we just put back on
+      target: that sub's first block already drops any target beyond 35 units
+      before its combat gate is evaluated.
 
 v1.6.2
 - CLOSEST-MOB FIX (all three hunt methods) - combat kept opening on the WRONG
@@ -213,7 +282,7 @@ Sub Main
 	/declare runcounter 		int 		outer	0
 	/declare notkillable		int 		outer	0
 	/declare Announce			bool		outer	FALSE
-	/declare version			string		outer	1.6.2
+	/declare version			string		outer	1.6.3
 	/declare LastUpdated		string		outer	"Last Updated: August 15th, 2026 - 11:35:00 PM"
 
 	/message ==================================================================
@@ -601,6 +670,25 @@ Sub Declares
 	|------------------------------------------------------------
 	/declare NearestAggroID			int		outer	0
 	/declare ArrivalAggroRadius		int		outer	35
+	|------------------------------------------------------------
+
+	|------------------------------------------------------------
+	|-- EN-ROUTE ADD RESUME (see Sub ResumeAfterRouteAdd)
+	|-- RouteResumeMobID : the mob NavToLoc2 should put BACK on target and
+	|--                    announce after an add interrupts the trip out.
+	|--                    HuntMethod ANY sets it to its pull target before it
+	|--                    navs (it travels to a snapshot LOC of the mob, not to
+	|--                    the mob's ID, so the travel loop has no other way to
+	|--                    know what we were walking out to). LOC steps and the
+	|--                    camp return set it back to 0 -- their destination is a
+	|--                    plain location, so we only announce that travel is
+	|--                    resuming. NavToMobID does not use this: it already
+	|--                    knows its mob from its own ${MobID} parameter.
+	|--                    ALWAYS set it immediately before the nav call and zero
+	|--                    it immediately after, so a stale ID can never make a
+	|--                    later trip announce the wrong mob.
+	|------------------------------------------------------------
+	/declare RouteResumeMobID		int		outer	0
 	|------------------------------------------------------------
 
 	|------------------------------------------------------------
@@ -1168,7 +1256,15 @@ Sub DoSinglePull_Any(string Enemy)
 		
 		
 		|-----
+		|-- Tell the travel loop WHICH mob this trip is for. We nav to a snapshot
+		|-- LOC of the mob, so without this NavToLoc2 has no idea what we walked
+		|-- out for and an add on the way would leave us finishing the trip with
+		|-- nothing on target and nothing said about it (the same bug that was
+		|-- fixed in NavToMobID). Zeroed again straight after the trip so it can
+		|-- never leak into a LOC step or the camp return.
+		/varset RouteResumeMobID ${myTargetID}
 		/call NavToLoc2 ${SinglePull_Loc}
+		/varset RouteResumeMobID 0
 		|-----
 		/delay 7
 		/squelch /e3bcgza /nav loc ${SinglePull_Loc}
@@ -2157,8 +2253,13 @@ Sub LocPullStepMove(string LocPull_Step)
 				/if (!${Me.Combat} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) {
 					|----------------------------------------------
 					|-- Combat and Aggro aware movement.
-					|----------------------------------------------					
-					/squelch /call NavToLoc2 ${TempSpawnPull_Loc}				
+					|-- 0 = this trip is to a LOCATION, not to a mob, so an add on
+					|-- the way just gets announced as "resuming travel to <loc>"
+					|-- and we keep walking. TargetNearestAggro still runs on
+					|-- arrival below and picks what we open on.
+					|----------------------------------------------
+					/varset RouteResumeMobID 0
+					/squelch /call NavToLoc2 ${TempSpawnPull_Loc}
 					|----------------------------------------------
 				}
 				|------------------------------
@@ -2270,6 +2371,9 @@ Sub ReturnToCamp
 	/message \ag+++\ax \aoCompleted \ar${HuntMethod} \agCycle:\ax \ao...\ax \atRETURNING TO CAMP !!!\ax
 	/message ==================================================================
 	|-----
+	|-- 0 = camp is a LOCATION, not a mob: an add on the way home is announced
+	|-- as "resuming travel to <camp loc>" and we carry on in.
+	/varset RouteResumeMobID 0
 	/call NavToLoc2 ${CampReturnLoc}
 	|-----
 	/delay 5
@@ -2499,6 +2603,25 @@ Sub NavToLoc(int Y,int X,int Z)
 | --------------------------------------------------------------------------------------------
 Sub NavToLoc2(int Y,int X,int Z)
 
+	|-----
+	|-- Same en-route-add handling as NavToMobID (see the notes there).
+	|-- RouteAggroHit : set the instant we break off travel to fight.
+	|-- RouteMobID    : snapshot of the outer ${RouteResumeMobID}. A LOC step or a
+	|--                 camp return leaves it 0 -- the destination is a plain
+	|--                 location, so there is nothing to re-target and we only
+	|--                 announce that we are moving again. HuntMethod ANY sets it to
+	|--                 the mob it is walking out to before calling us, so that mob
+	|--                 gets put back on target and announced: ANY navs to a
+	|--                 SNAPSHOT loc of the mob rather than to its ID, so without
+	|--                 this it had exactly the same silent-untargeted-walk problem.
+	|--                 Snapshotted into a local because the outer can be re-pointed
+	|--                 while we are still travelling.
+	|-- RouteMobName  : cached name for the "it died while we fought" message.
+	|-----
+	/declare RouteAggroHit		bool	local	FALSE
+	/declare RouteMobID			int		local	${If[${Defined[RouteResumeMobID]},${RouteResumeMobID},0]}
+	/declare RouteMobName		string	local	${If[${RouteMobID},${Spawn[id ${RouteMobID}].CleanName},NULL]}
+
 	/if (${Debugging}) /echo Entering Sub NavToLoc2 for ${Y} ${X} ${Z} at Line: ${Macro.CurLine}
 	/varset GroupWaitTimer 0
 	/message \at-- NavToLoc2 \ay[\amCombat & Agro aware movement\ay] \atto \ay[\am${Y} ${X} ${Z}\ay]\at.
@@ -2511,8 +2634,11 @@ Sub NavToLoc2(int Y,int X,int Z)
 			/call PCnGMCheck
 			/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]}) {
 				/popcustom 13 5 ---> GOT AGGRO ON ROUTE <---
+				|-- Remember that we broke off travel, so the resume block below
+				|-- re-targets / announces once the add is dead.
+				/varset RouteAggroHit TRUE
 				/if (${Navigation.Active}) /nav stop
-				/if (${Debugging}) /echo CALL DoSinglePull NavToLoc	
+				/if (${Debugging}) /echo CALL DoSinglePull NavToLoc
 				|-----
 				| NOTE: Was manually /target'ing "NearestSpawn npc radius 35
 				| targetable" here and only fighting if it happened to be within
@@ -2542,10 +2668,22 @@ Sub NavToLoc2(int Y,int X,int Z)
 				/call PCnGMCheck
 			}
 			/if (${Me.Combat} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /squelch /target clear
+			|-------------------------------------------------------------------
+			|-- RESUME AFTER AN EN-ROUTE ADD (see Sub ResumeAfterRouteAdd)
+			|-- The add fight above ends with the target cleared, so without this
+			|-- the rest of the walk happened silently -- and for HuntMethod ANY,
+			|-- with the pull target no longer on target either.
+			|-------------------------------------------------------------------
+			/if (${RouteAggroHit}) /call ResumeAfterRouteAdd ${RouteMobID} "${RouteMobName}" "${Y} ${X} ${Z}"
+			/if (${RouteAggroHit} && ${Bool[${Macro.Return}]}) /varset RouteAggroHit FALSE
+			|-------------------------------------------------------------------
 			/delay 10
 		} else {
 			/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]}) {
 				/popcustom 13 5 ---> GOT AGGRO ON ROUTE <---
+				|-- Remember that we broke off travel, so the resume block below
+				|-- re-targets / announces once the add is dead.
+				/varset RouteAggroHit TRUE
 				/if (${Navigation.Active}) /nav stop
 				/if (${Debugging}) /echo CALL FARM STUFF NavToLoc II
 				|-----
@@ -2568,6 +2706,12 @@ Sub NavToLoc2(int Y,int X,int Z)
 				/if (${CheckBots}) /call GroupDeathChk
 			}
 			/if (${Me.Combat} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /squelch /target clear
+			|-------------------------------------------------------------------
+			|-- RESUME AFTER AN EN-ROUTE ADD (see matching note in the branch above)
+			|-------------------------------------------------------------------
+			/if (${RouteAggroHit}) /call ResumeAfterRouteAdd ${RouteMobID} "${RouteMobName}" "${Y} ${X} ${Z}"
+			/if (${RouteAggroHit} && ${Bool[${Macro.Return}]}) /varset RouteAggroHit FALSE
+			|-------------------------------------------------------------------
 			|--------------------
 			/if (${Group.Members}>0) {
 				/if (!${Me.Moving} && !${Me.Combat} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /squelch /e3bcgza /nav loc ${Y} ${X} ${Z}
@@ -2598,6 +2742,21 @@ Sub NavToLoc2(int Y,int X,int Z)
 | --------------------------------------------------------------------------------------------
 Sub NavToMobID(int MobID)
 
+	|-----
+	|-- RouteAggroHit : set the moment we break off travel to fight something that
+	|--                 jumped us en route. It is what tells the resume block below
+	|--                 that we owe a re-target + an announce for the ORIGINAL
+	|--                 hunted mob once the add is dead. Without it we finished the
+	|--                 walk with NO target at all (the post-combat
+	|--                 "/squelch /target clear" wipes it) and nothing ever said we
+	|--                 were continuing on.
+	|-- RouteMobName : cached name, so the "it died / despawned while we were
+	|--                fighting" message can still name the mob after the spawn is
+	|--                gone and ${Spawn[id ...].CleanName} returns NULL.
+	|-----
+	/declare RouteAggroHit		bool	local	FALSE
+	/declare RouteMobName		string	local	${Spawn[id ${MobID}].CleanName}
+
 	/if (${Debugging}) /echo Entering Sub NavToMobID for MobID: ${MobID} at Line: ${Macro.CurLine}
 	/varset GroupWaitTimer 0
 	/message \at-- NavToMobID \ay[\amCombat & Agro aware movement\ay] \atto mob id:\ay[\am${MobID}\ay]\at.
@@ -2616,6 +2775,9 @@ Sub NavToMobID(int MobID)
 			/call PCnGMCheck
 			/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]}) {
 				/popcustom 13 5 ---> GOT AGGRO ON ROUTE <---
+				|-- Remember that we broke off travel, so the resume block below
+				|-- re-targets and announces the original hunted mob afterwards.
+				/varset RouteAggroHit TRUE
 				/if (${Navigation.Active}) /nav stop
 				/if (${Debugging}) /echo CALL DoSinglePull NavToMobID
 				|-----
@@ -2646,12 +2808,28 @@ Sub NavToMobID(int MobID)
 				/call PCnGMCheck
 			}
 			/if (${Me.Combat} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /squelch /target clear
+			|-------------------------------------------------------------------
+			|-- RESUME AFTER AN EN-ROUTE ADD
+			|-- The add fight above ends with the target cleared, so we used to
+			|-- finish the walk with no target and no word to the user about what
+			|-- we were doing. Now: once the aggro is genuinely gone (XTHaters,
+			|-- not the raw XTarget count, so a corpse in the window does not keep
+			|-- us "in combat"), put the ORIGINAL hunted mob back on target and say
+			|-- so -- or say plainly that it is gone if it died/despawned while we
+			|-- were busy.
+			|-------------------------------------------------------------------
+			/if (${RouteAggroHit}) /call ResumeAfterRouteAdd ${MobID} "${RouteMobName}" "the original hunted mob"
+			/if (${RouteAggroHit} && ${Bool[${Macro.Return}]}) /varset RouteAggroHit FALSE
+			|-------------------------------------------------------------------
 			/call SetLoc
 			/call CheckStuck
 			/delay 10
 		} else {
 			/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]}) {
 				/popcustom 13 5 ---> GOT AGGRO ON ROUTE <---
+				|-- Remember that we broke off travel, so the resume block below
+				|-- re-targets and announces the original hunted mob afterwards.
+				/varset RouteAggroHit TRUE
 				/if (${Navigation.Active}) /nav stop
 				/if (${Debugging}) /echo CALL FARM STUFF NavToMobID II
 				|-----
@@ -2674,6 +2852,12 @@ Sub NavToMobID(int MobID)
 				/if (${CheckBots}) /call GroupDeathChk
 			}
 			/if (${Me.Combat} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /squelch /target clear
+			|-------------------------------------------------------------------
+			|-- RESUME AFTER AN EN-ROUTE ADD (see matching note in the branch above)
+			|-------------------------------------------------------------------
+			/if (${RouteAggroHit}) /call ResumeAfterRouteAdd ${MobID} "${RouteMobName}" "the original hunted mob"
+			/if (${RouteAggroHit} && ${Bool[${Macro.Return}]}) /varset RouteAggroHit FALSE
+			|-------------------------------------------------------------------
 			|--------------------
 			|-- Re-issue nav to the mob's ID (not a cached loc) every pass, so a
 			|-- moving/wandering mob gets re-pathed-to instead of walked-past.
@@ -2697,9 +2881,93 @@ Sub NavToMobID(int MobID)
 | --------------------------------------------------------------------------------------------
 
 | --------------------------------------------------------------------------------------------
+| SUB: ResumeAfterRouteAdd
+| --------------------------------------------------------------------------------------------
+| Shared by ALL THREE hunt methods (MOB via NavToMobID, LOC and ANY via NavToLoc2).
+| Called from a travel loop after we broke off to fight something that jumped us en
+| route, so the walk never silently continues with no target and no word about it.
+|
+| MobID    : the mob we were travelling out to, or 0 when the destination is a plain
+|            location (LOC steps, camp return). With an ID we re-target and announce
+|            the mob; with 0 we just announce that travel is resuming.
+| MobName  : name cached BEFORE the fight -- once the spawn is gone
+|            ${Spawn[id <id>].CleanName} returns NULL and the "it died" message would
+|            otherwise be blank.
+| DestDesc : what we say we are heading back to when there is no mob (the coordinates,
+|            "camp", etc).
+|
+| Returns 1 = the interruption is fully resolved (re-targeted and announced, or
+|             reported as gone) -- the caller can clear its "we got jumped" flag.
+| Returns 0 = still fighting, ask again next pass.
+|
+| Why XTHaters and not ${Me.XTarget}: the raw count includes CORPSE slots, so the
+| corpse of the add we just killed would keep this sub reporting "still fighting"
+| forever and the announce would never fire.
+| --------------------------------------------------------------------------------------------
+Sub ResumeAfterRouteAdd(int MobID, string MobName, string DestDesc)
+	/if (${Debugging}) /echo Entering Sub ResumeAfterRouteAdd for MobID: ${MobID} Dest: ${DestDesc} at Line: ${Macro.CurLine}
+
+	|-- Still something on us? Nothing to resume yet.
+	/call UpdateHaterCount
+	/if (${XTHaters} || ${Bool[${Spawn[npc radius 35].Aggressive}]} || ${Me.Combat}) /return 0
+
+	|--------------------------------------------------------------
+	|-- LOC / camp travel: no mob to re-target, just say we are moving again.
+	|--------------------------------------------------------------
+	/if (!${MobID}) {
+		/message \ag-- En-route add is down. \ayResuming travel to \am[\at${DestDesc}\am]\ay.\ax
+		/return 1
+	}
+	|--------------------------------------------------------------
+
+	|-- The mob we were walking out to did not survive our detour.
+	/if (!${Spawn[id ${MobID}].ID}) {
+		/message \ar-- En-route add is down, but the mob we were travelling to \am[\at${MobName}\am]\ar \ay(\aoID: \am[\at${MobID}\am]\ay)\ar is no longer valid \ay(\aodead / despawned / out of range\ay)\ar - it will be re-picked on the next cycle.\ax
+		/return 1
+	}
+
+	|-- Put the original mob back on target and say so.
+	/squelch /target id ${MobID}
+	/delay 10 ${Target.ID}==${MobID}
+	/if (${Target.ID}==${MobID}) {
+		/message \ag-- En-route add is down. \ayResuming to the original mob \aoID: \am[\at${MobID}\am] \aoName: \am[\at${Spawn[id ${MobID}].CleanName}\am] \aoDistance: \am[\at${Spawn[id ${MobID}].Distance}\am]\ay.\ax
+	} else {
+		|-- Out of targeting range is normal at this point; we still keep walking.
+		/message \ag-- En-route add is down. \ayResuming to the original mob \aoID: \am[\at${MobID}\am] \aoName: \am[\at${Spawn[id ${MobID}].CleanName}\am] \aoDistance: \am[\at${Spawn[id ${MobID}].Distance}\am]\ay \am(\aotoo far to target yet\am)\ay.\ax
+	}
+
+	|-- Keep the pull/hunt bookkeeping in step with what we are actually walking
+	|-- back out to: ${myTargetID} is what HuntMethod ANY drives off, the RV_* set
+	|-- is what CombatSub / ResetSub read in HuntMethod MOB. Both are guarded, and
+	|-- writing the set the current method does not use is harmless -- each method
+	|-- re-derives its own on the next cycle.
+	/if (${Defined[myTargetID]}) /varset myTargetID ${MobID}
+	/if (${Defined[RV_MyTargetID]}) {
+		/varset RV_MyTargetID ${MobID}
+		/varset RV_MyTargetName ${Spawn[id ${MobID}].CleanName}
+		/varset RV_MyTargetDead 0
+		/varset RV_HasTarget 1
+	}
+
+	/if (${Debugging}) /echo Sub ResumeAfterRouteAdd Exit
+/return 1
+| --------------------------------------------------------------------------------------------
+
+| --------------------------------------------------------------------------------------------
 | SUB: WaitNav
 | --------------------------------------------------------------------------------------------
 Sub WaitNav(NavTargetID)
+
+	|-----
+	|-- Same en-route-add handling as NavToMobID / NavToLoc2. WaitNav is the
+	|-- fourth travel loop in the macro (it is what the Cannot_See / Cant_Hit /
+	|-- Too_Far events use to reposition), so it gets the identical treatment:
+	|-- fight the add, then put the mob we were closing on back on target and say
+	|-- we are carrying on.
+	|-----
+	/declare RouteAggroHit		bool	local	FALSE
+	/declare RouteMobName		string	local	${Spawn[id ${NavTargetID}].CleanName}
+
 	/if (${Debugging}) /echo \agEntering Sub WaitNav for ${Spawn[id ${NavTargetID}].Y} ${Spawn[id ${NavTargetID}].X} ${Spawn[id ${NavTargetID}].Z} at Line: ${Macro.CurLine}
 	/message \at-- WaitNav \ay[\amNo Combat & Agro aware STAGGERED movement\ay] \atto mob id:\ay[\am${NavTargetID}\ay]\at.
 	/if (!${Spawn[id ${NavTargetID}].ID}) {
@@ -2719,10 +2987,26 @@ Sub WaitNav(NavTargetID)
 			/call CheckStuck
 			/call PCnGMCheck
 			/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]}) {
+				/popcustom 13 5 ---> GOT AGGRO ON ROUTE <---
+				/varset RouteAggroHit TRUE
 				/if (${Navigation.Active}) /nav stop
 				/varset NavTargetID ${Spawn[id ${NavTargetID}].ID}
 				/if (${Debugging}) /echo CALL FARM STUFF WaitNAV
-				/call DoSingleMob
+				|-----
+				| NOTE: this branch used to "/call DoSingleMob" -- a sub that does
+				| not exist anywhere in this macro, so an add taken during a
+				| Cannot_See / Cant_Hit / Too_Far reposition ENDED THE MACRO with a
+				| "sub not found" error. Handed off to DoClearTargets like every
+				| other travel loop now.
+				|-----
+				/call Group2Me
+				/call DoClearTargets
+				/call UpdateHaterCount
+				/call CheckHostilesNear 35
+				/call ClearCorpseTarget
+				/if (${LootCorpse} && !${XTHaters} && !${HostilesNear}) /call CheckForCorpses
+				/doevents
+				/if (${UseClickDamage}) /call Clickies_Damage
 			} else {
 				/if (${Debugging}) /echo \ayWaitNav Moving
 				/if (${CheckBots}) /call GroupDeathChk
@@ -2731,6 +3015,12 @@ Sub WaitNav(NavTargetID)
 				/call PCnGMCheck
 			}
 			/if (${Me.Combat} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /squelch /target clear
+			|-------------------------------------------------------------------
+			|-- RESUME AFTER AN EN-ROUTE ADD (see Sub ResumeAfterRouteAdd)
+			|-------------------------------------------------------------------
+			/if (${RouteAggroHit}) /call ResumeAfterRouteAdd ${NavTargetID} "${RouteMobName}" "the mob we were closing on"
+			/if (${RouteAggroHit} && ${Bool[${Macro.Return}]}) /varset RouteAggroHit FALSE
+			|-------------------------------------------------------------------
 			/if (!${courseCorrection}) {
 				|------  ALL GO TO TARGET - staggered
 				/squelch /nav id ${NavTargetID}
@@ -2749,11 +3039,21 @@ Sub WaitNav(NavTargetID)
 			/delay 10
 		} else {
 			/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]}) {
+				/popcustom 13 5 ---> GOT AGGRO ON ROUTE <---
+				/varset RouteAggroHit TRUE
 				/if (${Navigation.Active}) /nav stop
 				/target id ${NearestSpawn[npc radius 35 targetable].ID}
 				/varset NavTargetID ${Target.ID}
 				/if (${Debugging}) /echo CALL DoSingleMob WaitNav II
-				/call DoSingleMob
+				|-- Same missing-sub fix as the branch above.
+				/call Group2Me
+				/call DoClearTargets
+				/call UpdateHaterCount
+				/call CheckHostilesNear 35
+				/call ClearCorpseTarget
+				/if (${LootCorpse} && !${XTHaters} && !${HostilesNear}) /call CheckForCorpses
+				/doevents
+				/if (${UseClickDamage}) /call Clickies_Damage
 			} else {
 				/varcalc BackUpTimer (${BackUpTimer})+1
 				/if (${BackUpTimer}>7) {
@@ -2772,6 +3072,12 @@ Sub WaitNav(NavTargetID)
 				/if (${CheckBots}) /call GroupEndChk
 			}
 			/if (${Me.Combat} && !${Me.XTarget} && !${Bool[${Spawn[npc radius 35].Aggressive}]}) /squelch /target clear
+			|-------------------------------------------------------------------
+			|-- RESUME AFTER AN EN-ROUTE ADD (see matching note in the branch above)
+			|-------------------------------------------------------------------
+			/if (${RouteAggroHit}) /call ResumeAfterRouteAdd ${NavTargetID} "${RouteMobName}" "the mob we were closing on"
+			/if (${RouteAggroHit} && ${Bool[${Macro.Return}]}) /varset RouteAggroHit FALSE
+			|-------------------------------------------------------------------
 			/squelch /nav id ${NavTargetID}
 		}
 		/doevents
@@ -2837,7 +3143,11 @@ Sub Zoning
   |-- Sub Stuck and the TurboLoot pass both leave "/hidecorpse all" set, and a
   |-- hidden corpse is NOT in the spawn list -- the probe below then reports
   |-- "no corpses" and we walk away from loot. Always unhide before probing.
-  /hidecorpse none
+  |--/hidecorpse none
+  |------------------
+  /if (${LootMethod.Equal[E3]}) /hidecorpse looted
+  /if (!${LootMethod.Equal[E3]}) /hidecorpse none
+  |------------------
   /delay 5
 
   /message \ay- Checking for missed corpse(s).
@@ -3737,8 +4047,8 @@ Sub CheckCasting
 Sub IsFriendly(int chkID)
 	/declare fIdx int local 0
 
-	/if (!${chkID}) /return FALSE
-	/if (!${Spawn[id ${chkID}].ID}) /return FALSE
+	/if (!${chkID}) /return 0
+	/if (!${Spawn[id ${chkID}].ID}) /return 0
 
 	|-- Ourself / our own pet
 	/if (${chkID}==${Me.ID}) /return TRUE
@@ -3770,7 +4080,7 @@ Sub IsFriendly(int chkID)
 		/next fIdx
 	}
 
-/return FALSE
+/return 0
 | --------------------------------------------------------------------------------------------
 
 | --------------------------------------------------------------------------------------------
@@ -3873,16 +4183,16 @@ Sub ClearCorpseTarget
 	/declare cDeadID	int local 0
 
 	|-- Nothing on target: nothing to do.
-	/if (!${Target.ID}) /return FALSE
+	/if (!${Target.ID}) /return 0
 
 	|-- Only ever act on a corpse. (.Equal is a clean TRUE/FALSE -- .Find can
 	|-- come back NULL, which is nasty to negate inside an /if.)
-	/if (!${Target.Type.Equal[Corpse]}) /return FALSE
+	/if (!${Target.Type.Equal[Corpse]}) /return 0
 
 	|-- Still something REAL to fight? Leave the client alone -- combat is not
 	|-- over yet and CheckForCorpses handles live aggro itself.
 	/call UpdateHaterCount
-	/if (${XTHaters}) /return FALSE
+	/if (${XTHaters}) /return 0
 
 	/varset cDeadID ${Target.ID}
 	/if (${Debugging}) /echo Sub ClearCorpseTarget: dropping corpse ${cDeadID} (${Target.CleanName}) off target.
@@ -3909,7 +4219,7 @@ Sub ClearCorpseTarget
 
 	/if (${Target.ID} && ${Target.Type.Equal[Corpse]}) {
 		/if (${Debugging}) /echo Sub ClearCorpseTarget: corpse ${cDeadID} would NOT clear off target.
-		/return FALSE
+		/return 0
 	}
 
 /return TRUE
@@ -3934,7 +4244,7 @@ Sub CheckHostilesNear(int hRadius)
 	/if (!${hRadius}) /varset hRadius 35
 
 	/varset nMax ${SpawnCount[npc radius ${hRadius}]}
-	/if (!${nMax}) /return FALSE
+	/if (!${nMax}) /return 0
 	/if (${nMax}>15) /varset nMax 15
 
 	/for nIdx 1 to ${nMax}
@@ -3948,7 +4258,7 @@ Sub CheckHostilesNear(int hRadius)
 		/return TRUE
 	/next nIdx
 
-/return FALSE
+/return 0
 | --------------------------------------------------------------------------------------------
 
 | --------------------------------------------------------------------------------------------
