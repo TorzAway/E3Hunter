@@ -1,8 +1,12 @@
 |****************************************************************************************************************
 e3Hunter.mac - by Kroaking
-Last Updated: August 19th, 2026 - 11:35:00 PM
+September 19th, 2026 - 05:09:00 PM
 
-v1.6.3
+v1.6.5
+- Fix for AFKGM / AFKPC checks.
+- Fix to add conditional CheckDriverPet.
+
+v1.6.4
 - EN-ROUTE ADD FIX (ALL FOUR TRAVEL LOOPS) - when something jumped us on the way
   out, we killed it and then finished the trip with NO target on what we were
   travelling to and NO word about what we were doing. Reported against the MOB
@@ -282,8 +286,8 @@ Sub Main
 	/declare runcounter 		int 		outer	0
 	/declare notkillable		int 		outer	0
 	/declare Announce			bool		outer	FALSE
-	/declare version			string		outer	1.6.3
-	/declare LastUpdated		string		outer	"Last Updated: August 15th, 2026 - 11:35:00 PM"
+	/declare version			string		outer	1.6.5
+	/declare LastUpdated		string		outer	"Last Updated: September 19th, 2026 - 05:09:00 PM"
 
 	/message ==================================================================
  	/call Declares
@@ -292,6 +296,21 @@ Sub Main
 	/message \ao${LastUpdated}
 	/message ==================================================================
 	/delay 2s
+
+	|---------------------------------------------------------------------------
+	|-- PARAM0 == RESET: force LastLoc_Step back to 1 in the INI (and in the
+	|-- live variable), so the next LOC-method cycle starts over at step 1
+	|-- instead of picking up wherever it last left off.
+	|---------------------------------------------------------------------------
+	/if (${Param0.Equal[RESET]}) {
+		/message \ar***\ax \ayRESET parameter detected\ax \ar***\ax
+		/message \agForcing \ay[\atLastLoc_Step\ay] \agback to \ay[\at1\ay] \agin \ay[\at${IniFileName}\ay].\ax
+		/call IniChange "Zone" "LastLoc_Step" 1
+		/varset LastLoc_Step 1
+		/message ==================================================================
+		/delay 2s
+	}
+	|---------------------------------------------------------------------------
 
 	|---------------------------------------------------------------------------
 	/message \ayVALID \aghunting Methods are\ao: \am[\atLOC \ao| \atMOB \ao| \atANY\am]\ax
@@ -560,6 +579,7 @@ Sub Declares
 
 	/call CheckINI ${IniFileName} General AssistMe bool TRUE
 	/call CheckINI ${IniFileName} General CheckBots bool TRUE
+	/call CheckIni ${IniFileName} General CheckDriverPet bool FALSE
 	/call CheckINI ${IniFileName} General Debugging bool TRUE
 	/call CheckINI ${IniFileName} General DoBurns bool FALSE
 	/call CheckINI ${IniFileName} General DoPBAOE bool FALSE	
@@ -4506,6 +4526,7 @@ Sub PC_CheckMode
 
 /while (${SpawnCount[pc radius 500 nopcnogroup]}>${Math.Calc[${Group.Members}+1]}) {
 	/if (${UseBeep}) /beep
+	/if (${Me.Moving} || ${Nav.Active}) /nav stop
 	/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]}) /call DoClearTargets	
 	/delay 3s	
 }
@@ -4531,6 +4552,7 @@ Sub GM_CheckMode
 
 /while (${Spawn[gm].ID}) {
 	/if (${UseBeep}) /beep	
+	/if (${Me.Moving} || ${Nav.Active}) /nav stop
 	/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]}) /call DoClearTargets	
 	/delay 3s
 }
@@ -4922,7 +4944,7 @@ Sub CheckThings
 	|-------------------------
 	|-- CHECK DRIVER PET STATUS
 	|-------------------------
-	/call CheckDriverPetStatus
+	/if (${CheckDriverPet}) /call CheckDriverPetStatus
 	|-------------------------	
 
 	|-------------------------		
