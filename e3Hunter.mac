@@ -1,6 +1,12 @@
 |****************************************************************************************************************
 e3Hunter.mac - by Kroaking
-September 19th, 2026 - 05:09:00 PM
+"Last Updated: December 28th, 2026 - 09:20:10 AM"
+
+v1.6.7
+- Fixed Turboloot shutoff for non Turboloot lootmethod.
+
+v1.6.6
+- Fixed Event logic and corpse looting. 
 
 v1.6.5
 - Fix for AFKGM / AFKPC checks.
@@ -253,9 +259,9 @@ v1.5.2
 
 #include Turbo.inc
 
-#Event CantSee "You cannot see your target."
-#Event TooFar  "Your target is #*#, get closer!"
-#Event CantHit "You can't hit them from here."
+#Event Cannot_See "You cannot see your target."
+#Event Too_Far "Your target is #*#, get closer!"
+#Event Cant_Hit "You can't hit them from here."
 
 #Event BagsFull "#*#There was no place to put that#*#"#Event BagsFull "#*#There was no place to put that#*#"
 #Event BagsFull "#*#There are no open slots for the held item in your inventory#*#"
@@ -286,8 +292,8 @@ Sub Main
 	/declare runcounter 		int 		outer	0
 	/declare notkillable		int 		outer	0
 	/declare Announce			bool		outer	FALSE
-	/declare version			string		outer	1.6.5
-	/declare LastUpdated		string		outer	"Last Updated: September 19th, 2026 - 05:09:00 PM"
+	/declare version			string		outer	1.6.7
+	/declare LastUpdated		string		outer	"Last Updated: December 28th, 2026 - 09:20:10 AM"
 
 	/message ==================================================================
  	/call Declares
@@ -582,6 +588,8 @@ Sub Declares
 	/call CheckIni ${IniFileName} General CheckDriverPet bool FALSE
 	/call CheckINI ${IniFileName} General Debugging bool TRUE
 	/call CheckINI ${IniFileName} General DoBurns bool FALSE
+	/call CheckINI ${IniFileName} General DoEvolve bool FALSE
+	/call CheckINI ${IniFileName} General EvolveAAExp int 30
 	/call CheckINI ${IniFileName} General DoPBAOE bool FALSE	
 	/call CheckINI ${IniFileName} General DoGroupGankNoDrop bool FALSE
 	/call CheckINI ${IniFileName} General GroupNavToMe bool TRUE
@@ -632,7 +640,14 @@ Sub Declares
 	|------------------------------------------------------------------------------------------------------------
 	| Set Turbolooter to the pulled variablie from Mq2Mono Query.
 	|------------------------------------------------------------------------------------------------------------
-	/declare TurboLooter	string	outer	${MQ2Mono.Query[e3,E3Bots(${Me.CleanName}).Query(GrpMainLooterName)]}
+	/message ==================================================================
+	/if (${LootMethod.Equal[TURBOLOOT]})  {	
+		/declare TurboLooter	string	outer	${MQ2Mono.Query[e3,E3Bots(${Me.CleanName}).Query(GrpMainLooterName)]}
+	} else {
+		/declare TurboLooter	string	outer	NOBODY
+	}
+	/message \ag- TurboLooter \ayis set to \am[\ao${TurboLooter}\am]\ax
+	/message ==================================================================
 	|------------------------------------------------------------------------------------------------------------
 	
 	|==================== DO NOT ALTER THESE VALUES ====================
@@ -852,7 +867,7 @@ Sub DoClearTargets
 				/squelch /e3bcgz /moveto id ${Spawn[npc fleeing].ID} mdist 10
 			}
 			|-----
-			/delay 5
+			/delay 2
 			|------------
 			/if (${CurrentTarget}!=${Target.ID}) {
 				/if (${Target.ID}!=0) /message \ayTargetting aggressive mob \aoID: \am[\at${NearestSpawn[npc radius 35 targetable].ID}\am] \aoName: \am[\at${NearestSpawn[npc radius 35 targetable].CleanName}\am]\ay and attacking !\ax
@@ -981,10 +996,10 @@ Sub DoClearTargets
 			}
 			|--
 			/stick 15
-			/delay 5
+			/delay 2
 		} else {
 			/stick 15
-			/delay 5
+			/delay 2
 		}
 		|------------------------------
 
@@ -1040,7 +1055,7 @@ Sub DoClearTargets
 				/assistme
 				/alt act 826
 			}
-            /delay 2s
+            /delay 5
             /if (${Debugging}) /echo DEBUG: KillMob: Combat Loop
 
             /goto :gotoloopkeepfighting
@@ -1220,7 +1235,7 @@ Sub DoSinglePull_Any(string Enemy)
 		|-------------------
 		/call TargetShortest
 		|-------------------
-		/delay 1s
+		/delay 3
 		/message \atMy Target: \ay[\ap${Spawn[id ${myTargetID}].Name}\ay]
 	} else {
 		/if (${Debugging}) /echo \ayI have an XTarget so I'm going to set that as my target.
@@ -1289,7 +1304,7 @@ Sub DoSinglePull_Any(string Enemy)
 		/delay 7
 		/squelch /e3bcgza /nav loc ${SinglePull_Loc}
 		
-		/delay 10
+		/delay 3
 		/if (${Debugging}) /echo Navigating to the enemy.
 		/call SetLoc
 		/call CheckStuck
@@ -1307,7 +1322,7 @@ Sub DoSinglePull_Any(string Enemy)
 		/if (${Navigation.Active}) /nav stop
 	}
 	|-----------------------
-	/delay 5
+	/delay 3
 	|----------------------------------------------------------------------------------------------
 	|-- WE ARE AT THE PULL TARGET NOW.
 	|-- If anything aggro is closer than the mob we walked out for, engage THAT
@@ -1357,7 +1372,7 @@ Sub TargetShortest
 	/call UpdateHaterCount
 	
 	/target clear
-	/delay 5
+	/delay 2
 
 	/if (${UseClickBuffs}) /call Clickies_Buffs
 	/declare MobsInRadius 	int 	local 	${SpawnCount[npc noalert 1 targetable radius ${RV_CampRadius} zradius ${RV_ZRadius} alert 10]}
@@ -1546,7 +1561,7 @@ Sub Combat
 				}
 			}
 
-			/delay 10
+			/delay 5
 			/if (${Me.XTarget} && ${Spawn[id ${Target.ID}].Distance} < 30) {
 				/if (${Target.ID}) /face
 				/squelch /attack on
@@ -2035,7 +2050,7 @@ Sub DoSinglePull_Name(string Enemy)
 
     /varset RV_TargetDead 1
     /varset RV_Fighting 0
-    /delay 1s
+    /delay 3
     /squelch /target radius 50 corpse
     /delay 5 ${Target.ID}
     /if (!${Target.ID}) {
@@ -2251,7 +2266,7 @@ Sub LocPullStepMove(string LocPull_Step)
 		|------------------------------------------
 		/message \at - Calling the group to me before moving to the next step . . . .
 		/call GroupWait
-		/delay 1s
+		/delay 3
 		|------------------------------------------
 
 		|-------------------------
@@ -2327,7 +2342,7 @@ Sub LocPullStepMove(string LocPull_Step)
 			|---------------------------------------------------------------
 			/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]} || ${NearestAggroID}) /call DoClearTargets
 			/doevents
-			/delay 10
+			/delay 3
 		}
 		|-----------------------------------------------
 		| Before we go to next step ...   ECheck if we should loot Corpses.
@@ -2527,7 +2542,7 @@ Sub ForceSpawnStepReset
 	|------------------------------------------
 	/call IniChange "Zone" "LastLoc_Step" 1
 	/varset LastLoc_Step 1
-	/delay 20
+	/delay 3
 	|------------------------------------------
 
 /if (${Debugging}) /echo Sub ForceSpawnStepReset Exit
@@ -2581,7 +2596,17 @@ Sub NavToLoc(int Y,int X,int Z)
 			/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]}) {
 				/if (${Navigation.Active}) /nav stop
 				/if (${Debugging}) /echo CALL DoSinglePull NavToLoc
-				/call DoSinglePull
+				|-----------------------------
+				/if (${HuntMethod.Equal[ANY]}) {
+					/varset PullRange ${CampRadius}
+					/call DoSinglePull_Any
+				}
+				/if (${HuntMethod.Equal[MOB]}) {
+					/varset RV_MaxRadius ${RV_Range}
+					/call DoSinglePull_Name
+				}		
+				|-----------------------------
+
 			} else {
 				/if (${CheckBots}) /call GroupDeathChk
 				/if (${CheckBots}) /call GroupManaChk
@@ -2594,7 +2619,16 @@ Sub NavToLoc(int Y,int X,int Z)
 			/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]}) {
 				/if (${Navigation.Active}) /nav stop
 				/if (${Debugging}) /echo CALL FARM STUFF NavToLoc II
-				/call DoSinglePull
+				|-----------------------------
+				/if (${HuntMethod.Equal[ANY]}) {
+					/varset PullRange ${CampRadius}
+					/call DoSinglePull_Any
+				}
+				/if (${HuntMethod.Equal[MOB]}) {
+					/varset RV_MaxRadius ${RV_Range}
+					/call DoSinglePull_Name
+				}		
+				|-----------------------------
 			} else {
 				/if (${CheckBots}) /call GroupDeathChk
 			}
@@ -2612,7 +2646,7 @@ Sub NavToLoc(int Y,int X,int Z)
 		}
 	}
 	|-------------------------------------------------------------------------------
-	/delay 2s
+	/delay 5
 	/if (${Navigation.Active}) /nav stop
 	/if (${Debugging}) /echo Sub NavToLoc Exit
 /return
@@ -2990,11 +3024,13 @@ Sub WaitNav(NavTargetID)
 
 	/if (${Debugging}) /echo \agEntering Sub WaitNav for ${Spawn[id ${NavTargetID}].Y} ${Spawn[id ${NavTargetID}].X} ${Spawn[id ${NavTargetID}].Z} at Line: ${Macro.CurLine}
 	/message \at-- WaitNav \ay[\amNo Combat & Agro aware STAGGERED movement\ay] \atto mob id:\ay[\am${NavTargetID}\ay]\at.
+	|-- No usable ID (NULL/0): nothing to navigate to, leave immediately.
+	/if (!${Int[${NavTargetID}]}) /return
 	/if (!${Spawn[id ${NavTargetID}].ID}) {
 		/delay 5s
 		/return
 	}
-	/while (${Spawn[id ${NavTargetID}].Distance} > 30 || !${Spawn[${myTargetID}].LineOfSight}) {
+	/while (${Spawn[id ${NavTargetID}].Distance} > 30 || !${Spawn[id ${NavTargetID}].LineOfSight}) {
 		/if (!${Spawn[id ${NavTargetID}].ID}) {
 			/delay 3s
 			/return
@@ -3083,7 +3119,9 @@ Sub WaitNav(NavTargetID)
 					/varset BackUpTimer 0
 					/varset NavTargetID 0
 					/if (${Me.XTarget}) {
-						/varset NavTargetID ${Me.XTarget}
+						|-- ${Me.XTarget} is a COUNT, not an ID.
+						/call GetHaterID
+						/varset NavTargetID ${SafeXTID}
 					}
 				}
 				/if (${Debugging}) /echo WaitNav Moving ELSE
@@ -3168,11 +3206,11 @@ Sub Zoning
   /if (${LootMethod.Equal[E3]}) /hidecorpse looted
   /if (!${LootMethod.Equal[E3]}) /hidecorpse none
   |------------------
-  /delay 5
+  /delay 3
 
   /message \ay- Checking for missed corpse(s).
 
-  /delay 1s ${Spawn[corpse radius 100].ID}
+  /delay 3 ${Spawn[corpse radius 100].ID}
 	
   |--------------------------------------
  /if (${Debugging}) /echo LOOT CHECK: corpses=${SpawnCount[corpse radius 100]} XTHaters=${XTHaters} HostilesNear=${HostilesNear} LootMethod=${LootMethod}
@@ -3228,7 +3266,7 @@ Sub Zoning
 		/if (!${XTHaters} && !${Me.Casting.ID} && !${Me.Moving} && ${LootMethod.Equal[TURBOLOOT]}) /call LootMob_Turboloot
 		/if (!${XTHaters} && !${Me.Casting.ID} && !${Me.Moving} && ${LootMethod.Equal[DCHUNTER]}) /call LootMob_DC_Hunter
 		/if (!${XTHaters} && !${Me.Casting.ID} && !${Me.Moving} && ${LootMethod.Equal[E3]}) /call LootMob_E3
-		/delay 5
+		/delay 3
 		|--------------------------------------------------------------------------------
 	}
     /squelch /target clear
@@ -3276,7 +3314,7 @@ Sub Zoning
 			/call CheckHostilesNear 50
 			/if (${XTHaters} || ${HostilesNear}) /call DoClearTargets			
 			/doevents
-			/delay 1s
+			/delay 3
 		}
 		|---------------------------
 		/message \at+++ \ayDone having \am[\ag${TurboLooter}\am]\ay loot via \am[\aoTurboLoot\am]\ay.
@@ -3319,7 +3357,7 @@ Sub Zoning
 	/if (!${XTHaters} && !${HostilesNear}) {
 		/message \at+++ \ayLooting - \ag Corpse\ao: \ar[\am${Target.CleanName}\ar] \agID\ao: \ar[\am${Target.ID}\ar].
 		/loot
-		/delay 10
+		/delay 5
 		|--/lootall
 	} else {
 		/call DoClearTargets
@@ -3407,6 +3445,15 @@ Sub Zoning
 				/varset NoDropItemNum ${Corpse.Item[${LootSlot}].ID}
 				/varset HaveNodropToLoot TRUE
 				/message \ao+++ \awITEM \am(\ay${Corpse.Item[${LootSlot}].Name}\am) \awIS NODROP -- FLAGGING FOR PICKUP.\ax
+				|-----------------
+				/if (${UseBeep}) {
+					/beep
+					/delay 1
+					/beep
+					/delay 1
+					/beep		
+				}	
+				|-----------------				
 				/goto :ByPassNextSlot			
 				|---------------------
 			}			
@@ -3420,7 +3467,7 @@ Sub Zoning
 			/nomodkey /shift /itemnotify Loot${LootSlot} leftmouseup
 			/delay 5 ${Cursor.ID}
 			/if (${Window[QuantityWnd].Open}) /notify QuantityWnd QTYW_Accept_Button leftmouseup
-			/delay 5
+			/delay 2
 	
 			|----------------------------------------------------------------------------------------------
 			/varset CursorItemValueInPlat ${Math.Calc[${FindItem[=${Cursor.Name}].Value}/1000]}
@@ -3433,7 +3480,7 @@ Sub Zoning
 			|--------------------------------------------------------			
 			/if (${Cursor.ID}) {
 				|--- DIAMOND COIN LOOT
-				/if (${Cursor.Name.Equal[Diamond Coin]} || ${Cursor.Name.Equal[Lucky Coin]} || ${Cursor.Name.Equal[A Lucky Ticket]}) {
+				/if (${Cursor.Name.Equal[Diamond Coin]} || ${Cursor.Name.Equal[Lucky Coin]} || ${Cursor.Name.Equal[A Lucky Ticket]}  || ${Cursor.Name.Equal[Stuffed Christmas Stocking]}) {
 					/message \at+\ax \agKeeping a\ax \ay(\atDiamond Coin\ay) \ag worth \ay(\at${CursorItemValueInPlat}\ay)\ag platinum ... WOOT!\ax
 					/autoinventory 
 					/delay 5 !${Cursor.ID}
@@ -3648,11 +3695,11 @@ Sub Zoning
 		/target ID ${GankMob_ID}
 		/delay 5 ${Target.ID}
 		/face nolook
-		/moveto id ${GankMob_ID}} mdist 10
+		/moveto id ${GankMob_ID} mdist 10
 		/fastdrop on
 		/lootn never
 		/loot
-		/delay 10
+		/delay 1s ${Window[LootWnd].Open}
 		
 		|-------------------------------------- CORPSE2
 		/if (${Corpse.Items}) {
@@ -3671,7 +3718,7 @@ Sub Zoning
 					/nomodkey /shift /itemnotify Loot${LootSlot_ND} leftmouseup
 					/delay 5 ${Cursor.ID}
 					/if (${Window[QuantityWnd].Open}) /notify QuantityWnd QTYW_Accept_Button leftmouseup
-					/delay 5
+					/delay 2
 					|---------------------
 					/if (${Cursor.ID}) {
 						/message \at+\ax \agKeeping a (\am${Cursor.Name}\ar)\ag.\ax
@@ -3754,7 +3801,7 @@ Sub Zoning
 	| -- Write NEXT LastGankLoot_Member to the ini file, no need to VARSET it since it needs to be read from file each time.
 	|-----------------------------------------------------------------------------------------------------------------------	
 	/call IniChange "Zone" "LastGankLoot_Member" "${NextGankLoot_Member}"
-	/delay 20
+	/delay 3
 	|-------------------------------
 	|- SET HaveNodropToLoot to FALSE
 	|-------------------------------
@@ -4500,7 +4547,7 @@ Sub PCnGMCheck
 	|------------------------------------------------
 }
 
-/if ((${SpawnCount[pc radius 500 nopcnogroup]}>0) && ${AFKPC}) {
+/if ((${SpawnCount[pc radius 500 nogroup]}>0) && ${AFKPC}) {
 	/message \ar WARNING PC's IN ZONE!
 	/if (${UseBeep}) /beep
 	|------------------------------------------------
@@ -4518,21 +4565,26 @@ Sub PCnGMCheck
 Sub PC_CheckMode
 /if (${Debugging}) /echo Sub PC_CheckMode Entry
 
+/message [WaitForZonePCs] Crowded — ${SpawnCount[pc radius 500 nogroup]} PCs in viewing 500 range, (waiting for them to move on)...
+
 :WaitForLowPopulation
 /if (${SpawnCount[pc]}==${Math.Calc[${Group.Members}+1]}) /goto :ResumePC
 
 /if (${UseBeep}) /beep
 /message [WaitForZonePCs] Crowded — ${SpawnCount[pc]} PCs (waiting for < ${Math.Calc[${Group.Members}+1]})...
 
-/while (${SpawnCount[pc radius 500 nopcnogroup]}>${Math.Calc[${Group.Members}+1]}) {
+/while (${SpawnCount[pc radius 500 nogroup]}>=1) {
 	/if (${UseBeep}) /beep
+	/message [WaitForZonePCs] Crowded — ${SpawnCount[pc radius 500 nogroup]} PCs in viewing 500 range (waiting for 0)...
 	/if (${Me.Moving} || ${Nav.Active}) /nav stop
 	/if (${Me.XTarget} || ${Bool[${Spawn[npc radius 35].Aggressive}]}) /call DoClearTargets	
 	/delay 3s	
 }
 
 :ResumePC
-/message [WaitForZonePCs] Clear — ${SpawnCount[pc]} PCs. Continuing.
+/if (${SpawnCount[pc]}==${Math.Calc[${Group.Members}+1]} or ${SpawnCount[pc radius 500 nogroup]}==0)  {
+	/message [WaitForZonePCs] Clear — ${SpawnCount[pc radius 500 nogroup]} PCs in viewing range. Continuing.
+}
 
 /if (${Debugging}) /echo Sub PC_CheckMode Exit
 /return
@@ -4790,15 +4842,15 @@ Sub Refresh
 /if (${Debugging}) /echo Sub Refresh Entry
 /if (${Debugging}) /echo Calling Refresh
 	/keypress F2
-	/delay 2s
+	/delay 5
 	/keypress F3
-	/delay 2s
+	/delay 5
 	/keypress F4
-	/delay 2s
+	/delay 5
 	/keypress F5
-	/delay 2s
+	/delay 5
 	/keypress F6
-	/delay 2s
+	/delay 5
 	/squelch /target clear
 	/if (${Debugging}) /echo Sub Refresh Exit
 /return
@@ -4890,6 +4942,9 @@ Sub CheckINI(string IniName,string Section,string Key,string TypeVar,Default)
 Sub CheckThings
 	/if (${Debugging}) /echo Sub CheckThings Entry
 	
+	|--------------------
+	/if (${DoEvolve}) /call TurnOnEvolution
+	|---------------------	
 	
 	/message \ayChecking running status of \am[\atxfix.lua\am]\ao:\ax
 
@@ -4955,8 +5010,10 @@ Sub CheckThings
 		/message ==================================================================		
 		|-----------------------------------------------------------------------------------------------------------------------------
 		/if (${LootMethod.Equal[DCHUNTER]}) {		
-			/e3varset GrpMainLooter NOBODY
-			/e3varset ShouldLoot false
+			/squelch /e3bcgza /e3varset Turbo FALSE
+			/squelch /e3bcgza /e3varset GrpMainLooter NOBODY
+			/squelch /varset TurboLooter NOBODY
+			/squelch /e3bcgza /e3varset ShouldLoot false
 			/squelch /lootoff
 			/message \ay--- \agLOOTING METHOD:\ax (\am${LootMethod}\ax) we will only loot\ax
 			/message \ay    [\atDiamond Coin\ay] and \arSPECIFIC ZONE DEFINED ITEMS\ay.\ax
@@ -5000,8 +5057,11 @@ Sub CheckThings
 		|-----------------------------------------------------------------------------------------------------------------------------
 		|-----------------------------------------------------------------------------------------------------------------------------
 		/if (${LootMethod.Equal[E3]}) {
-			/e3varset GrpMainLooter NOBODY
-			/e3varset ShouldLoot true
+			/squelch /e3bcgza /e3varset Turbo FALSE
+			/squelch /e3bcgza /e3varset GrpMainLooter NOBODY
+			/squelch /varset TurboLooter NOBODY
+			/squelch /e3bcgza /e3varset ShouldLoot false
+			/squelch /e3varset ShouldLoot true
 			/squelch /looton
 			/message \ay--- \agLOOTING METHOD:\ax (\am${LootMethod}\ax) we will only loot according to \am${LootMethod}\ax settings.
 			/message \ay    [ If configured in your \am${LootMethod}\ax config files. \ag("Loot Settings.ini")\ax ]
@@ -5017,7 +5077,8 @@ Sub CheckThings
 		|-----------------------------------------------------------------------------------------------------------------------------
 		|-----------------------------------------------------------------------------------------------------------------------------
 		/if (${LootMethod.Equal[TURBOLOOT]}) {
-			/e3varset ShouldLoot false
+			/squelch /e3bcgza /e3varset Turbo TRUE
+			/squelch /e3bcgza /e3varset ShouldLoot false
 			/squelch /lootoff
 			/message \ay--- \agLOOTING METHOD:\ax (\am${LootMethod}\ax) we will only loot according to \am${LootMethod}\ax settings.
 			/message \ay    [ If configured in your \am${LootMethod}\ax config files. \ag(turboloot.ini)\ax ]
@@ -5036,8 +5097,8 @@ Sub CheckThings
 		/message ==================================================================
 		/delay 3s
 	} else {
-		/e3varset GrpMainLooter NOBODY
-		/e3varset ShouldLoot false
+		/e3bcgza /e3varset GrpMainLooter NOBODY
+		/e3bcgza /e3varset ShouldLoot false
 		/squelch /lootoff
 		/message ==================================================================
 		/message \ar--- DISABLING \am${MacroName}\ar LOOTING, YOU WILL NOT LOOT CORPSE(S)!
@@ -5063,6 +5124,63 @@ Sub CheckThings
 
 /return
 | --------------------------------------------------------------------------------------------
+
+| --------------------------------------------------------------------------------------------------
+| SUB: TurnOnEvolution
+| --------------------------------------------------------------------------------------------------
+Sub TurnOnEvolution
+/if (${Debugging}) /echo Sub TurnOnEvolution Entry
+ 
+	|-----------------------------------
+	|- Activate Item Evolution if needed
+	|-----------------------------------
+	|- The IWEI_AllOnButton only exists/works while the Inventory window is OPEN and the
+	|- Item Evolution tab is the SELECTED tab, so do both first, then press the button.
+	|-
+	|- EvoTabIndex = position of the Item Evolution tab in the inventory window's tab bar.
+	|- If it selects the wrong tab, change this number (1 = first tab, 2 = second, ...).
+	|-----------------------------------
+	/declare EvoTabIndex int local 3
+	/declare EvoTabWnd string local IW_Subwindows
+
+		/message \ag+\ax \aoACTIVATING \atItem Evolution \ag !!!\ax
+		/message ==================================================================
+
+		|- Timeline (/timed units are tenths of a second):
+		|-   0 : open inventory
+		|-   5 : select Item Evolution tab
+		|-  10 : click All On
+		|-  15 : confirm prompt (/alt on 50)
+		|-  20 : close inventory (must come AFTER the click and confirm)
+
+		|- 1) Open the inventory window (idempotent - does nothing if already open)
+		/squelch /e3bcgza /windowstate InventoryWindow open
+
+		|- 2) Select the Item Evolution tab (small delay so the window finishes opening)
+		/squelch /e3bcgza /timed 5 /notify InventoryWindow ${EvoTabWnd} tabselect ${EvoTabIndex}
+
+		|- 3) Click "All On" (delayed again so the tab page has time to load)
+		/squelch /e3bcgza /timed 10 /notify InventoryWindow IWEI_AllOnButton LeftMouseUp
+
+		|- 4) Confirm the activation prompt (matches the original "/alt on 50")
+		|-----------------------------------------------------
+		/if (${EvolveAAExp} > 0) {
+			/squelch /e3bcgza /timed 15 /alt on ${EvolveAAExp}
+		} else {
+			/squelch /e3bcgza /timed 15 /alt off
+		}
+		|-----------------------------------------------------
+		
+		|- 5) Close the inventory window (idempotent - does nothing if already closed)
+		/squelch /e3bcgza /timed 20 /windowstate InventoryWindow close
+
+		|- Let the timed commands finish before the macro moves on
+		/delay 3s
+	|-----------------------------------
+ 
+/if (${Debugging}) /echo Sub TurnOnEvolution Exit
+/return
+| --------------------------------------------------------------------------------------------------
 
 | --------------------------------------------------------------------------------------------
 | SUB: CheckGroupClasses
@@ -5475,7 +5593,7 @@ Sub ReclaimAltDC
 			/call AutoSell_Loot_SupplyAgent
 			/delay 1s
 		} else {
-			message ==================================================================
+			/message ==================================================================
 			/message \ar +++ Your bags are full and you can not summon a \ay[\atResupply Agent\ay]\ar to AutoSell.\ax
 			/message \ar --- DISABLING ${MacroName} LOOTING, YOU WILL NOT LOOT CORPSES !
 			/message ==================================================================
@@ -5497,32 +5615,44 @@ Sub ReclaimAltDC
 | --------------------------------------------------------------------------------------------
 |--------------------------------------------------------
 Sub Event_Cannot_See
+	|-- Drop any queued duplicates first, then ignore if there is no live NPC target (e.g. last mob just died).
+	/doevents flush Cannot_See
+	/doevents flush Cant_Hit
+	/doevents flush Too_Far
+	/if (!${Target.ID} || !${Target.Type.Equal[NPC]}) /return
 	/stick off
 	/delay 30
-	/squelch /call WaitNav ${Target}
+	/if (${Target.ID} && ${Target.Type.Equal[NPC]}) /squelch /call WaitNav ${Target.ID}
 	/delay 5
-	/stick
-	/doevents flush Cannot_See
+	/if (${Target.ID} && ${Target.Type.Equal[NPC]}) /stick
 /return
 |--------------------------------------------------------
 |--------------------------------------------------------
 Sub Event_Cant_Hit
+	|-- Drop any queued duplicates first, then ignore if there is no live NPC target (e.g. last mob just died).
+	/doevents flush Cannot_See
+	/doevents flush Cant_Hit
+	/doevents flush Too_Far
+	/if (!${Target.ID} || !${Target.Type.Equal[NPC]}) /return
 	/stick off
 	/delay 30
-	/squelch /call WaitNav ${Target}
+	/if (${Target.ID} && ${Target.Type.Equal[NPC]}) /squelch /call WaitNav ${Target.ID}
 	/delay 5
-	/stick
-	/doevents flush Cant_Hit
+	/if (${Target.ID} && ${Target.Type.Equal[NPC]}) /stick
 /return
 |--------------------------------------------------------
 |--------------------------------------------------------
 Sub Event_Too_Far
+	|-- Drop any queued duplicates first, then ignore if there is no live NPC target (e.g. last mob just died).
+	/doevents flush Cannot_See
+	/doevents flush Cant_Hit
+	/doevents flush Too_Far
+	/if (!${Target.ID} || !${Target.Type.Equal[NPC]}) /return
 	/stick off
 	/delay 30
-	/squelch /call WaitNav ${Target}
+	/if (${Target.ID} && ${Target.Type.Equal[NPC]}) /squelch /call WaitNav ${Target.ID}
 	/delay 5
-	/stick
-	/doevents flush Too_Far
+	/if (${Target.ID} && ${Target.Type.Equal[NPC]}) /stick
 /return
 |--------------------------------------------------------
 |--------------------------------------------------------
