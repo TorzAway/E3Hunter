@@ -3233,7 +3233,7 @@ Sub Zoning
   /if (!${LootMethod.Equal[E3]}) /hidecorpse none
   |------------------
 
-  /squelch /target radius 100 corpse
+  /squelch /target ${Spawn[corpse radius 100]}
   /delay 5 ${Target.ID}
 	
 	|----------------------------------------------
